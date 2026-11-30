@@ -26,6 +26,7 @@ if (CONFIG_BT)
 		app_bluetooth/gatt/dis/dis.c
 		app_bluetooth/gatt/printer/ble_printer_service.c
 		app_bluetooth/gatt/printer/printer_protocol.c
+		app_bluetooth/gatt/printer/printer_panel.c
         app_bluetooth/gatt/printer/printer_mapper.c
         app_bluetooth/gatt/printer/printer_page.c
                app_bluetooth/gatt/printer/hw_printer_stub.c

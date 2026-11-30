@@ -40,6 +40,9 @@ static int printer_run_prespray(const char *reason,unsigned visits,bool finish_a
         else if(finish_at_print_left)result=printer_waste_seek_for_page();
         else result=printer_waste_seek(PRINTER_OC3_PREP_SEARCH_STEPS);
         if(result)goto stop;
+#if PRINTER_USER_FEEDBACK
+        if(finish_at_print_left&&!visit)printer_panel_beep();
+#endif
         const uint64_t flash_start=bk_aon_rtc_get_us();
         for(;sent<end;){
             unsigned chunk=end-sent;if(chunk>PRINTER_PRESPRAY_ROW_ROUNDS)chunk=PRINTER_PRESPRAY_ROW_ROUNDS;

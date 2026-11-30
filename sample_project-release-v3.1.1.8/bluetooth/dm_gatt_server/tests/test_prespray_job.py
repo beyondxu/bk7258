@@ -11,6 +11,7 @@ h=r'''
 #include <string.h>
 #include "printer_prespray_pattern.h"
 #define PRINTER_WASTE_MOTION_H
+#define PRINTER_USER_FEEDBACK 1
 #define BK_OK 0
 #define PRINTER_MAP_X_PITCH_CENTI_UM 4388
 #define PRINTER_MAP_X_DIRECTION -1
@@ -19,6 +20,7 @@ h=r'''
 #define os_printf printf
 static unsigned fault,allocs,positioned,fired,finished,aborted,off,pauses,requested_rounds;
 static unsigned visit_rounds[3];
+static unsigned beeps;
 static uint64_t bk_aon_rtc_get_us(void){return UINT64_C(1000000000);}
 static bool s_bidi_known=true,s_bidi_right=false,s_bidi_at_wiper=true;
 static uint8_t s_waste_station_ready;
@@ -37,6 +39,10 @@ static int printer_waste_seek_for_page(void){return printer_waste_seek(11315U);}
 static int printer_waste_seek_from_print_left(void){
  assert(finished==2U);
  return printer_waste_seek(11315U);
+}
+static void printer_panel_beep(void){
+ assert(positioned==1U&&!finished&&!fired&&s_waste_station_ready);
+ ++beeps;
 }
 static int printer_waste_fire_prespray(const uint8_t*p){
  assert(positioned==finished+1U&&s_waste_station_ready&&s_bidi_right&&!s_bidi_at_wiper);++fired;
@@ -68,7 +74,7 @@ int main(int argc,char**argv){
   if(fault==14)s_prespray_last_ink_us=bk_aon_rtc_get_us();
   if(fault==15)s_prespray_last_ink_us=bk_aon_rtc_get_us()-UINT64_C(180000000);
   assert(!printer_run_prespray("PAGE",3U,true));
-  assert(positioned==3U&&finished==3U&&off==3U&&!aborted&&!allocs&&!s_waste_station_ready);
+  assert(positioned==3U&&finished==3U&&off==3U&&beeps==1U&&!aborted&&!allocs&&!s_waste_station_ready);
   assert(fired==3U&&!pauses&&!s_prespray_boot_pending_page);
   if(fault==13||fault==16){
    assert(requested_rounds==120U);
@@ -85,7 +91,7 @@ int main(int argc,char**argv){
   return 0;
  }
  int rc=printer_run_prespray("BOOT",1U,false);assert(!allocs&&!s_waste_station_ready);
- assert(s_prespray_boot_pending_page==!rc);
+ assert(s_prespray_boot_pending_page==!rc&&!beeps);
  if(!fault||fault>=10)assert(pauses==1U&&!rc&&positioned==1&&fired==2U&&requested_rounds==80U&&finished==1&&!aborted&&s_bidi_at_wiper&&!s_bidi_right);
  else if(fault>=5&&fault<=8)assert(rc<0&&!positioned&&!fired&&!finished&&!aborted);
  else {assert(rc<0&&aborted==1);if(fault==2)assert(!fired);if(fault==3)assert(!off&&!finished);}

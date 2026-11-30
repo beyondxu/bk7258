@@ -197,6 +197,7 @@ static int32_t _printer_gatts_cb(bk_gatts_cb_event_t event, bk_gatt_if_t gatts_i
                 }
                 if (config & 1) {
                     printer_report_status();
+                    printer_protocol_report_pickup_wait();
                 }
             }
             else {

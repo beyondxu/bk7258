@@ -8,6 +8,7 @@
 #include "dm_gatts.h"
 #include "tph_driver.h"
 #include "printer_diagnostics.h"
+#include "printer_panel.h"
 #include "printer_canvas_geometry.h"
 #include "motor_sdk_driver.h"
 #include "ble_printer_service.h"
@@ -63,6 +64,9 @@ void pwr_early_hold_power(void) {
 
 void pwr_system_shutdown(void) {
     os_printf("\r\n>>> Starting System Safe Shutdown Sequence... <<<\r\n");
+#if PRINTER_USER_FEEDBACK
+    printer_panel_shutdown();
+#endif
     tph_power_off();
     bk_motor_set_state(1, 0); 
     bk_motor_set_state(0, 0); 
@@ -285,6 +289,10 @@ void standalone_carriage_blank_spi_test(void);
 // 4. 应用任务主入口
 // ==========================================
 static void app_printer_task_entry(void *arg) {
+#if PRINTER_USER_FEEDBACK
+    printer_panel_init();
+    printer_panel_beep();
+#endif
     rtos_delay_milliseconds(500);
 
     os_printf("\r\n************************************************\r\n");

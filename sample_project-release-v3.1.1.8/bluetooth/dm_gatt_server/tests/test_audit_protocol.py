@@ -28,7 +28,7 @@ bool hw_printer_start_maintenance_async(uint8_t mode){if(fail_maintenance)return
 #include "SOURCE"
 static unsigned frame(uint8_t *p, uint8_t sub, const uint8_t *params,unsigned n) {
  uint8_t h[]={0x1d,0,(uint8_t)(5+n),0,6,sub,1,(uint8_t)n,0};
- memcpy(p,h,9);memcpy(p+9,params,n);memset(p+9+n,0,4);p[13+n]=0x1e;return n+14;
+ memcpy(p,h,9);if(n)memcpy(p+9,params,n);memset(p+9+n,0,4);p[13+n]=0x1e;return n+14;
 }
 static unsigned start(uint8_t *p, const uint8_t *bin,unsigned n,uint32_t crc) {
  uint8_t params[]={1,2,0,0x22,0x11,2,4,0,(uint8_t)n,(uint8_t)(n>>8),0,0,
@@ -48,7 +48,16 @@ int main(void) {
  assert(stored==sizeof(bin) && !memcmp(storage,bin,stored));
  unsigned m=frame(finish,4,id,2);printer_process_data(finish,m);
  assert(starts==1 && s_job.state==JOB_STATE_PRINTING && rsp[17]==2);
+ printer_protocol_set_pickup_wait(true);
+ assert(rsp[4]==6&&rsp[5]==0x0B&&rsp[6]==1&&rsp[7]==3&&rsp[9]==0x22&&rsp[10]==0x11&&rsp[11]==1);
+ assert(s_job.state==JOB_STATE_PRINTING&&s_status.work);
  printer_protocol_reset();assert(stored==sizeof(bin)); /* disconnect must not free worker memory */
+ n=frame(f,1,id,0);printer_process_data(f,n); /* reconnect can recover the pending notice */
+ assert(rsp[5]==0x0B&&rsp[11]==1);
+ n=start(f,bin,sizeof(bin),crc);printer_process_data(f,n);
+ assert(starts==1&&rsp[9]==1&&s_job.state==JOB_STATE_PRINTING);
+ printer_protocol_set_pickup_wait(false);
+ assert(rsp[5]==0x0B&&rsp[11]==0);
  uint32_t saved=stored;hw_printer_clear_buffer();printer_protocol_audit_complete(saved,crc);
  assert(s_job.state==JOB_STATE_IDLE && rsp[17]==0);
  /* CRC mismatch cannot start the worker. */
@@ -169,5 +178,5 @@ int main(void){
 '''
  (root/'disabled.c').write_text(disabled)
  for flags in [[],['-DPRINTER_DATA_AUDIT=0','-DPRINTER_MAINTENANCE=0','-DPRINTER_BOUNDED_PRINT=0','-DPRINTER_BOUNDED_LINE=0','-DPRINTER_MAP_AUDIT=0']]:
-  subprocess.run(['cc','-std=c99','-DPRINTER_WASTE_MAINTENANCE=0',*flags,'-fsanitize=address,undefined','-I',tmp,str(root/'disabled.c'),'-o',str(root/'disabled')],check=True)
+  subprocess.run(['cc','-std=c99','-DPRINTER_WASTE_MAINTENANCE=0','-DPRINTER_PRESPRAY=0',*flags,'-fsanitize=address,undefined','-I',tmp,str(root/'disabled.c'),'-o',str(root/'disabled')],check=True)
   subprocess.run([str(root/'disabled')],check=True,env={**os.environ,"ASAN_OPTIONS":"detect_leaks=0"})

@@ -1,6 +1,16 @@
 #ifndef PRINTER_DIAGNOSTICS_H
 #define PRINTER_DIAGNOSTICS_H
 
+#ifndef PRINTER_USER_FEEDBACK
+#define PRINTER_USER_FEEDBACK 1
+#endif
+#ifndef PRINTER_OC2_PAPER_PRESENT_LEVEL
+#define PRINTER_OC2_PAPER_PRESENT_LEVEL 1U
+#endif
+#if PRINTER_OC2_PAPER_PRESENT_LEVEL != 0 && PRINTER_OC2_PAPER_PRESENT_LEVEL != 1
+#error ADC_OC2 paper-present GPIO level must be 0 or 1
+#endif
+
 #ifndef PRINTER_IDLE_AB
 #define PRINTER_IDLE_AB 0 /* frozen-line OFF/ON versus held-power idle comparison */
 #endif

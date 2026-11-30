@@ -50,6 +50,7 @@ static struct {
     uint32_t expected_crc;
     uint32_t running_crc;
 } s_job = {0};
+static bool s_pickup_wait;
 
 /**
  * @brief ★ 严格对照协议第 1 章：标准应答帧打包发送函数 ★
@@ -100,6 +101,23 @@ static void printer_process_data_legacy(const uint8_t *data, uint32_t len);
 void printer_report_status(void)
 {
     send_dn20_response(0x06, 0x02, 0x01, (uint8_t *)&s_status, sizeof(s_status));
+}
+
+static void send_pickup_wait(bool waiting)
+{
+    const uint8_t payload[3] = { (uint8_t)s_job.task_id, (uint8_t)(s_job.task_id >> 8), (uint8_t)waiting };
+    send_dn20_response(0x06, 0x0B, 0x01, payload, sizeof(payload));
+}
+
+void printer_protocol_set_pickup_wait(bool waiting)
+{
+    __atomic_store_n(&s_pickup_wait, waiting, __ATOMIC_RELEASE);
+    send_pickup_wait(waiting);
+}
+
+void printer_protocol_report_pickup_wait(void)
+{
+    if (__atomic_load_n(&s_pickup_wait, __ATOMIC_ACQUIRE)) send_pickup_wait(true);
 }
 
 void printer_protocol_init(void)
@@ -184,6 +202,7 @@ static void printer_process_data_legacy(const uint8_t *data, uint32_t len)
         if (category == 0x06 && sub_class == 0x01) {
             os_printf("[PROTO] Responding APP Status (10 Bytes OK)...\r\n");
             send_dn20_response(0x06, 0x01, 0x02, (uint8_t *)&s_status, sizeof(s_status));
+            printer_protocol_report_pickup_wait();
             return;
         }
 

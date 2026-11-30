@@ -79,6 +79,10 @@
 #if PRINTER_PAGE_BIDIRECTIONAL && (PRINTER_PAGE_COLOR_MODE != 1 || PRINTER_APP_YELLOW_ONLY || PRINTER_IDLE_AB || PRINTER_MAP_X_DIRECTION != -1)
 #error Bidirectional page requires actual combined CMY and the forward direction mapping
 #endif
+#if PRINTER_USER_FEEDBACK && PRINTER_BUFFERED_LINE && PRINTER_PAGE_BIDIRECTIONAL && PRINTER_PAGE_ONLY_SWATH < 0
+#include "printer_pickup.h"
+#define PRINTER_PAGE_PICKUP_ENABLED 1
+#endif
 /* Private hardware orchestrator. Included after verified shuttle helpers. */
 static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
 #if PRINTER_SERVICE_TRAVEL_TEST
@@ -105,6 +109,9 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
         os_printf("[PAGE_BLOCKED] previous_failure_or_link_unavailable restart_and_restore_origin\r\n");
         return -7;
     }
+#if PRINTER_PAGE_PICKUP_ENABLED
+    if (!printer_panel_paper_ready()) return -20;
+#endif
     printer_map_config_t cfg;
     printer_map_default_config(&cfg);
     cfg.x_pitch_centi_um = PRINTER_MAP_X_PITCH_CENTI_UM;
@@ -275,7 +282,11 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
         }
     }
 #if PRINTER_PAGE_BIDIRECTIONAL
+#if PRINTER_PAGE_PICKUP_ENABLED
+    result = printer_finish_with_pickup();
+#else
     result = printer_bidirectional_finish();
+#endif
     if (result) goto done;
 #endif
     failure_locked = false;

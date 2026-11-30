@@ -8,6 +8,7 @@
 #include "tph_driver.h"
 #include "motor_sdk_driver.h"
 #include "printer_protocol.h"
+#include "printer_panel.h"
 #include "printer_diagnostics.h"
 #if PRINTER_IDLE_AB || PRINTER_PAGE_BIDIRECTIONAL
 #include <driver/aon_rtc.h>
