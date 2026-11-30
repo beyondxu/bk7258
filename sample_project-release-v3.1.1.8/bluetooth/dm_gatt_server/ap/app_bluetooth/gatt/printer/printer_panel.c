@@ -16,6 +16,7 @@ static bool s_panel_shutdown;
 
 void printer_panel_init(void)
 {
+#if PRINTER_PICKUP_USE_OC2
     const gpio_config_t paper_config = {
         .io_mode = GPIO_INPUT_ENABLE,
         .pull_mode = GPIO_PULL_DISABLE, /* ADC_OC2 has an external pulldown. */
@@ -23,18 +24,24 @@ void printer_panel_init(void)
     };
     (void)gpio_dev_unmap(PRINTER_OC2_PIN);
     s_paper_ready = bk_gpio_set_config(PRINTER_OC2_PIN, &paper_config) == BK_OK;
+#endif
 
     const pwm_init_config_t pwm = {
         .period_cycle = PRINTER_BUZZER_PERIOD,
         .duty_cycle = PRINTER_BUZZER_PERIOD / 2U
     };
     s_buzzer_ready = bk_pwm_driver_init() == BK_OK && bk_pwm_init(PRINTER_BUZZER_PWM, &pwm) == BK_OK;
+#if PRINTER_PICKUP_USE_OC2
     os_printf("[PRINTER_PANEL] buzzer_gpio=9 pwm_hz=2700 ready=%u oc2_gpio=25 paper_ready=%u initial_level=%u present_level=%u\r\n",
               (unsigned)s_buzzer_ready, (unsigned)s_paper_ready, (unsigned)bk_gpio_get_input(PRINTER_OC2_PIN),
               (unsigned)PRINTER_OC2_PAPER_PRESENT_LEVEL);
+#else
+    os_printf("[PRINTER_PANEL] buzzer_gpio=9 pwm_hz=2700 ready=%u pickup_oc2=disabled\r\n",
+              (unsigned)s_buzzer_ready);
+#endif
 }
 
-static bool printer_panel_shutting_down(void)
+bool printer_panel_shutting_down(void)
 {
     return __atomic_load_n(&s_panel_shutdown, __ATOMIC_ACQUIRE);
 }

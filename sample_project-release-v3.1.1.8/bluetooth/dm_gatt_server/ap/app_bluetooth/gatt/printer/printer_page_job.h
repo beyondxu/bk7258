@@ -109,7 +109,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
         os_printf("[PAGE_BLOCKED] previous_failure_or_link_unavailable restart_and_restore_origin\r\n");
         return -7;
     }
-#if PRINTER_PAGE_PICKUP_ENABLED
+#if PRINTER_PAGE_PICKUP_ENABLED && PRINTER_PICKUP_USE_OC2
     if (!printer_panel_paper_ready()) return -20;
 #endif
     printer_map_config_t cfg;

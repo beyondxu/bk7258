@@ -4,6 +4,9 @@
 #ifndef PRINTER_USER_FEEDBACK
 #define PRINTER_USER_FEEDBACK 1
 #endif
+#ifndef PRINTER_PICKUP_USE_OC2
+#define PRINTER_PICKUP_USE_OC2 0 /* Temporary while the paper sensor is disconnected. */
+#endif
 #ifndef PRINTER_OC2_PAPER_PRESENT_LEVEL
 #define PRINTER_OC2_PAPER_PRESENT_LEVEL 1U
 #endif
