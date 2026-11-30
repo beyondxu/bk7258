@@ -4,7 +4,7 @@
 #ifndef PRINTER_USER_FEEDBACK
 #define PRINTER_USER_FEEDBACK 1
 #endif
-#define PRINTER_AUTO_POWER_OFF_IDLE_MS 20000U
+#define PRINTER_AUTO_POWER_OFF_IDLE_MS 150000U
 #ifndef PRINTER_PICKUP_USE_OC2
 #define PRINTER_PICKUP_USE_OC2 0 /* Temporary while the paper sensor is disconnected. */
 #endif

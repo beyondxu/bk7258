@@ -104,6 +104,7 @@ static void pwr_key_monitor_task(void *arg) {
                 pwr_system_shutdown();
             }
         } else {
+            if (press_duration_ms) printer_protocol_note_activity();
             press_duration_ms = 0;
             if (printer_protocol_try_idle_shutdown()) {
                 os_printf("[PWR_AUTO_OFF] idle_ms=%u\r\n", PRINTER_AUTO_POWER_OFF_IDLE_MS);

@@ -155,33 +155,41 @@ int main(void) {
  clock_ms=UINT32_MAX-9999U;
  n=start(f,bin,sizeof(bin),crc);printer_process_data(f,n);
  assert(s_job.state==JOB_STATE_RECEIVING_BIN);
- clock_ms+=21000U;
+ clock_ms+=151000U;
  assert(!printer_protocol_try_idle_shutdown()); /* Slow/partial download. */
  printer_process_data(bin,sizeof(bin));printer_process_data(finish,m);
- clock_ms+=23000U;
+ clock_ms+=153000U;
  assert(s_job.state==JOB_STATE_PRINTING&&!printer_protocol_try_idle_shutdown());
  printer_protocol_set_pickup_wait(true);
- clock_ms+=22000U;
+ clock_ms+=152000U;
  assert(!printer_protocol_try_idle_shutdown());
  printer_protocol_set_pickup_wait(false);
  saved=stored;hw_printer_clear_buffer();
  clock_ms=UINT32_MAX-9999U;
  printer_protocol_page_complete(saved,crc,0);
- clock_ms+=19999U;
+ clock_ms+=149999U;
  assert(!printer_protocol_try_idle_shutdown());
  n=frame(f,8,waste,1);printer_process_data(f,n);
  assert(s_job.state==JOB_STATE_MAINTAINING);
- clock_ms+=21000U;
+ clock_ms+=151000U;
  assert(!printer_protocol_try_idle_shutdown());
  printer_protocol_maintenance_complete(2,0);
- clock_ms+=19999U;
+ clock_ms+=149999U;
  assert(!printer_protocol_try_idle_shutdown());
+ uint8_t quality[]={2};
+ n=frame(f,7,quality,1);printer_process_data(f,n);
+ ++clock_ms;assert(!printer_protocol_try_idle_shutdown()); /* App setting renewed idle time. */
+ clock_ms+=149998U;
+ printer_protocol_note_activity(); /* Short power-key release. */
+ ++clock_ms;assert(!printer_protocol_try_idle_shutdown());
+ clock_ms+=149998U;
+ n=frame(f,1,NULL,0);printer_process_data(f,n); /* Status polling is not user activity. */
  printer_protocol_reset(); /* Disconnect while idle does not extend the deadline. */
  ++clock_ms;
  assert(printer_protocol_try_idle_shutdown());
  n=start(f,bin,sizeof(bin),crc);printer_process_data(f,n);
  assert(s_job.state==JOB_STATE_IDLE&&!stored&&!printer_protocol_try_idle_shutdown());
- puts("PASS 20s idle power-off after job release, clock wrap, busy phases and final reservation");
+ puts("PASS 150s idle power-off, user activity renewal, clock wrap and busy phases");
  puts("PASS: maintenance async acceptance, worker ownership, busy/stale-finish/disconnect handling, errors, paper and waste-station guards");
  puts("PASS: execution errors preserve failed finish; real data faults retain bit3");
  puts("PASS: fragmented/coalesced frames, binary frame signatures, CRC, TLV bounds, storage failure, worker ownership");

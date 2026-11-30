@@ -59,6 +59,11 @@ static bool s_pickup_wait;
 enum { PRINTER_POWER_BUSY = 0U, PRINTER_POWER_OFF_REQUESTED = 1U };
 static uint32_t s_job_power;
 
+static uint32_t printer_idle_stamp(void)
+{
+    return PRINTER_POWER_IDLE_FLAG | (rtos_get_time() & PRINTER_POWER_TIME_MASK);
+}
+
 static bool printer_operation_begin(void)
 {
     uint32_t idle = __atomic_load_n(&s_job_power, __ATOMIC_ACQUIRE);
@@ -70,9 +75,19 @@ static bool printer_operation_begin(void)
 static void printer_operation_end(void)
 {
     uint32_t busy = PRINTER_POWER_BUSY;
-    uint32_t idle = PRINTER_POWER_IDLE_FLAG | (rtos_get_time() & PRINTER_POWER_TIME_MASK);
+    uint32_t idle = printer_idle_stamp();
     (void)__atomic_compare_exchange_n(&s_job_power, &busy, idle, false,
                                       __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+
+void printer_protocol_note_activity(void)
+{
+    uint32_t idle = __atomic_load_n(&s_job_power, __ATOMIC_ACQUIRE);
+    while (idle & PRINTER_POWER_IDLE_FLAG) {
+        uint32_t refreshed = printer_idle_stamp();
+        if (__atomic_compare_exchange_n(&s_job_power, &idle, refreshed, false,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
+    }
 }
 
 bool printer_protocol_try_idle_shutdown(void)
@@ -313,6 +328,7 @@ static void printer_process_data_legacy(const uint8_t *data, uint32_t len)
         // 第 2 章 8: 设置竖线调整参数 (Cat 0x06, Sub 0x06)
         // -------------------------------------------------------------
         if (category == 0x06 && sub_class == 0x06) {
+            printer_protocol_note_activity();
             send_dn20_response(0x06, 0x06, 0x02, NULL, 0);
             return;
         }
@@ -328,8 +344,9 @@ static void printer_process_data_legacy(const uint8_t *data, uint32_t len)
                else if (quality_mode == 3) g_print_quality_pass = 16;
                else                        g_print_quality_pass = 8;
 
-    os_printf("[QUALITY SET] App Set Quality Mode: %d -> Firing %d Passes per Swath!\r\n", 
-              quality_mode, g_print_quality_pass);
+            printer_protocol_note_activity();
+            os_printf("[QUALITY SET] App Set Quality Mode: %d -> Firing %d Passes per Swath!\r\n",
+                      quality_mode, g_print_quality_pass);
             send_dn20_response(0x06, 0x07, 0x02, NULL, 0);
             return;
         }
@@ -340,6 +357,7 @@ static void printer_process_data_legacy(const uint8_t *data, uint32_t len)
         if (category == 0x06 && sub_class == 0x09) {
             if (param_len >= 2) {
                 s_status.auto_power_off = params[0];
+                printer_protocol_note_activity();
             }
             send_dn20_response(0x06, 0x09, 0x02, NULL, 0);
             return;

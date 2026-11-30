@@ -25,6 +25,7 @@ typedef struct {
 
 void printer_protocol_init(void);
 void printer_protocol_reset(void);
+void printer_protocol_note_activity(void);
 bool printer_protocol_try_idle_shutdown(void);
 void printer_protocol_block_for_shutdown(void);
 void printer_process_data(const uint8_t *data, uint32_t len);
