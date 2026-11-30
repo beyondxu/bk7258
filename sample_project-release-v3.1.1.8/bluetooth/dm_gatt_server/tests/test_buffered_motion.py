@@ -70,10 +70,10 @@ static void up(unsigned p){
  if(have_step_rise&&prior_step_period==68U&&timer_period==68U){assert(now_us-step_rise_us==68U);++full_travel_edges[dir];}
  if(have_step_rise&&prior_step_period==164U&&timer_period==164U){assert(now_us-step_rise_us==164U);++slow_wipe_edges;}
  if(have_step_rise&&prior_step_period==77U&&timer_period==77U){
-  assert(test_wipe_profile()&&now_us-step_rise_us==77U);
-  ++page_short_edges;
+  assert(now_us-step_rise_us==77U);
+  if(test_wipe_profile())++page_short_edges;
+  else if(cache.state==PL_ARMED||cache.state==PL_RUNNING||cache.state==PL_DONE)++image_cruise_edges;
  }
- if(have_step_rise&&prior_step_period==64U&&timer_period==64U){assert(now_us-step_rise_us==64U);++image_cruise_edges;}
  prior_step_period=timer_period;have_step_rise=1;step_rise_us=now_us;step=1;pos+=dir?1:-1;
  if(pos>max_pos)max_pos=pos;
  assert(pos>=(int32_t)PRINTER_OC3_REFERENCE_STEPS-(int32_t)PRINTER_OC3_PREP_RETURN_STEPS-23&&pos<=(int32_t)PRINTER_OC3_PREP_SEARCH_STEPS);
@@ -187,9 +187,9 @@ int main(int argc,char**argv){
   printer_buffered_stop();free(row);puts("PASS wipe optical recovery restores fast positioning profile");return 0;
  }
  if(mode==29){
-  assert(PRINTER_CANVAS_STEP_US==64U&&PRINTER_CANVAS_COLUMN_US==525U);
+  assert(PRINTER_CANVAS_STEP_US==77U&&PRINTER_CANVAS_COLUMN_US==632U);
   assert(PL_START_PERIOD_US==400U&&PL_RAMP_STEPS==64U&&PRINTER_CANVAS_RAMP_STEPS==64U);
-  assert(PRINTER_CANVAS_STEP_HIGH_US==27U&&PRINTER_CANVAS_STEP_US-PRINTER_CANVAS_STEP_HIGH_US==37U);
+  assert(PRINTER_CANVAS_STEP_HIGH_US==27U&&PRINTER_CANVAS_STEP_US-PRINTER_CANVAS_STEP_HIGH_US==50U);
   /* Whole-microsecond column rounding stays within0.1% of the old pitch. */
   int32_t pitch_error=(int32_t)(PRINTER_CANVAS_COLUMN_US*120U)-(int32_t)(PRINTER_CANVAS_STEP_US*985U);
   assert(pitch_error>-(int32_t)PRINTER_CANVAS_STEP_US&&pitch_error<(int32_t)PRINTER_CANVAS_STEP_US);

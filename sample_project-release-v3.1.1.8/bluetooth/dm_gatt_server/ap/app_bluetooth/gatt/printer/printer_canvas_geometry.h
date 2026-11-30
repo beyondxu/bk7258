@@ -6,11 +6,11 @@
  * 1180 transport columns include CMY horizontal offset compensation. At this
  * pitch the actual APP canvas is 1139 columns, approximately 50mm wide.
  * APP white margins are image pixels and must not be cropped. */
-/* Preserve the canvas pitch: 525us rounds the previous 632us * 64 / 77. */
-#define PRINTER_CANVAS_STEP_US 64U
+/* Restore the previous paired timings for the print-density comparison. */
+#define PRINTER_CANVAS_STEP_US 77U
 #define PRINTER_CANVAS_BLANK_STEP_US 68U
 #define PRINTER_CANVAS_STEP_HIGH_US 27U
-#define PRINTER_CANVAS_COLUMN_US 525U
+#define PRINTER_CANVAS_COLUMN_US 632U
 #define PRINTER_CANVAS_X_PITCH_CENTI_UM 4388U
 #define PRINTER_CANVAS_COLUMNS 1180U
 #if PRINTER_CANVAS_STEP_HIGH_US >= PRINTER_CANVAS_STEP_US || \
