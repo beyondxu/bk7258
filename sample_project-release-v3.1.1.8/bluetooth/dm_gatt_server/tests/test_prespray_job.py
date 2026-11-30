@@ -76,12 +76,9 @@ int main(int argc,char**argv){
   assert(!printer_run_prespray("PAGE",3U,true));
   assert(positioned==3U&&finished==3U&&off==3U&&beeps==1U&&!aborted&&!allocs&&!s_waste_station_ready);
   assert(fired==3U&&!pauses&&!s_prespray_boot_pending_page);
-  if(fault==13||fault==16){
+  if(fault==13||fault==14||fault==16){
    assert(requested_rounds==120U);
    assert(visit_rounds[0]==40U&&visit_rounds[1]==40U&&visit_rounds[2]==40U);
-  }else if(fault==14){
-   assert(requested_rounds==5U);
-   assert(visit_rounds[0]==2U&&visit_rounds[1]==2U&&visit_rounds[2]==1U);
   }else{
    assert(requested_rounds==40U);
    assert(visit_rounds[0]==14U&&visit_rounds[1]==13U&&visit_rounds[2]==13U);
