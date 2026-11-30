@@ -52,6 +52,45 @@ static struct {
 } s_job = {0};
 static bool s_pickup_wait;
 
+/* The timestamp and permission to start a job share one atomic word. An
+ * accepted operation and idle shutdown cannot both reserve the printer. */
+#define PRINTER_POWER_IDLE_FLAG UINT32_C(0x80000000)
+#define PRINTER_POWER_TIME_MASK (PRINTER_POWER_IDLE_FLAG - 1U)
+enum { PRINTER_POWER_BUSY = 0U, PRINTER_POWER_OFF_REQUESTED = 1U };
+static uint32_t s_job_power;
+
+static bool printer_operation_begin(void)
+{
+    uint32_t idle = __atomic_load_n(&s_job_power, __ATOMIC_ACQUIRE);
+    return (idle & PRINTER_POWER_IDLE_FLAG) &&
+        __atomic_compare_exchange_n(&s_job_power, &idle, PRINTER_POWER_BUSY, false,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+}
+
+static void printer_operation_end(void)
+{
+    uint32_t busy = PRINTER_POWER_BUSY;
+    uint32_t idle = PRINTER_POWER_IDLE_FLAG | (rtos_get_time() & PRINTER_POWER_TIME_MASK);
+    (void)__atomic_compare_exchange_n(&s_job_power, &busy, idle, false,
+                                      __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+}
+
+bool printer_protocol_try_idle_shutdown(void)
+{
+    if (!PRINTER_DATA_AUDIT) return false; /* Legacy jobs do not expose worker ownership. */
+    uint32_t idle = __atomic_load_n(&s_job_power, __ATOMIC_ACQUIRE);
+    if (!(idle & PRINTER_POWER_IDLE_FLAG)) return false;
+    uint32_t elapsed = (rtos_get_time() - idle) & PRINTER_POWER_TIME_MASK;
+    return elapsed >= PRINTER_AUTO_POWER_OFF_IDLE_MS &&
+        __atomic_compare_exchange_n(&s_job_power, &idle, PRINTER_POWER_OFF_REQUESTED, false,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+}
+
+void printer_protocol_block_for_shutdown(void)
+{
+    __atomic_store_n(&s_job_power, PRINTER_POWER_OFF_REQUESTED, __ATOMIC_RELEASE);
+}
+
 /**
  * @brief ★ 严格对照协议第 1 章：标准应答帧打包发送函数 ★
  * 格式：[1D] [00] [DataLen(2B)] [Cat] [Sub] [Type] [ParamLen(2B)] [Params(NB)] [CRC(4B)] [1E]
@@ -126,16 +165,20 @@ void printer_protocol_init(void)
     memset(&s_job, 0, sizeof(s_job));
     s_job.state = JOB_STATE_IDLE;
     hw_printer_create_task();
+    printer_operation_end();
 }
 
 void printer_protocol_reset(void)
 {
     audit_frame_used = 0;
+    if (__atomic_load_n(&s_job_power, __ATOMIC_ACQUIRE) == PRINTER_POWER_OFF_REQUESTED) return;
     if ((PRINTER_DATA_AUDIT && s_job.state == JOB_STATE_PRINTING) || s_job.state == JOB_STATE_MAINTAINING) return;
+    bool was_receiving = s_job.state == JOB_STATE_RECEIVING_BIN;
     memset(&s_job, 0, sizeof(s_job));
     s_job.state = JOB_STATE_IDLE;
     s_status.work = 0x00;
     hw_printer_clear_buffer();
+    if (was_receiving) printer_operation_end();
 }
 // 全局质量变量：默认 para=2 (8刷打印)
 uint8_t g_print_quality_pass = 8; 
@@ -335,6 +378,7 @@ static void printer_process_data_legacy(const uint8_t *data, uint32_t len)
 
 void printer_process_data(const uint8_t *data, uint32_t len)
 {
+    if (__atomic_load_n(&s_job_power, __ATOMIC_ACQUIRE) == PRINTER_POWER_OFF_REQUESTED) return;
     if (PRINTER_DATA_AUDIT) printer_audit_feed(data, len);
     else printer_process_data_legacy(data, len);
 }
@@ -350,6 +394,7 @@ void printer_protocol_audit_complete(uint32_t saved_len, uint32_t saved_crc)
     s_status.work = 0;
     s_status.fault = ok ? 0 : 8;
     s_job.state = JOB_STATE_IDLE;
+    printer_operation_end();
 }
 
 /* Bit3 is a DATA/command fault in the DN20 status protocol, not a generic
@@ -369,8 +414,9 @@ void printer_protocol_payload_complete(uint32_t saved_len, uint32_t saved_crc, i
               s_job.task_id, result, integrity ? "PASS" : "FAIL", result == 0 ? "PASS" : "FAIL");
     s_status.work = 0;
     s_status.fault = printer_execution_fault(result, integrity && result != -3);
-    s_job.state = JOB_STATE_IDLE;
     audit_send_finish(s_job.task_id, ok ? 0 : 1);
+    s_job.state = JOB_STATE_IDLE;
+    printer_operation_end();
 }
 
 void printer_protocol_bounded_complete(uint32_t saved_len, uint32_t saved_crc, int test_result)
@@ -382,6 +428,7 @@ void printer_protocol_bounded_complete(uint32_t saved_len, uint32_t saved_crc, i
     s_status.work = 0;
     s_status.fault = printer_execution_fault(test_result, saved_len == s_job.total_bin_len && saved_crc == s_job.expected_crc);
     s_job.state = JOB_STATE_IDLE;
+    printer_operation_end();
 }
 
 void printer_protocol_page_complete(uint32_t saved_len, uint32_t saved_crc, int result)
@@ -397,6 +444,7 @@ void printer_protocol_page_complete(uint32_t saved_len, uint32_t saved_crc, int 
                        saved_len == s_job.total_bin_len && saved_crc == s_job.expected_crc ? "PASS" : "FAIL",
                        (unsigned)s_status.fault);
     s_job.state = JOB_STATE_IDLE;
+    printer_operation_end();
 }
 
 bool printer_protocol_job_buffer_valid(uint32_t saved_len, uint32_t saved_crc)
@@ -406,8 +454,10 @@ bool printer_protocol_job_buffer_valid(uint32_t saved_len, uint32_t saved_crc)
 
 void printer_protocol_maintenance_complete(uint8_t mode,int result){
  if(s_job.state!=JOB_STATE_MAINTAINING||s_job.maintenance_mode!=mode)return;
- s_status.work=0;s_status.fault=printer_execution_fault(result,true);s_job.state=JOB_STATE_IDLE;
+ s_status.work=0;s_status.fault=printer_execution_fault(result,true);
  uint8_t report[2]={mode,result?1U:0U};
  os_printf("[MAINT_RESULT] mode=%u code=%d recovery_unverified\r\n",mode,result);
  send_dn20_response(6,8,1,report,sizeof(report));printer_report_status();
+ s_job.state=JOB_STATE_IDLE;
+ printer_operation_end();
 }

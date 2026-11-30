@@ -36,9 +36,13 @@ static void audit_command(const uint8_t *frame, uint32_t len)
         else if((mode==PRINTER_MAINT_WASTE && !PRINTER_WASTE_MAINTENANCE) || !PRINTER_MAINTENANCE)reply=PRINTER_MAINT_UNAVAILABLE;
         else if(s_job.state!=JOB_STATE_IDLE)reply=PRINTER_MAINT_BUSY;
         else if((mode!=PRINTER_MAINT_WASTE&&s_status.paper)||s_status.cover||s_status.cartridge||s_status.fault)reply=PRINTER_MAINT_PRECONDITION;
+        else if(!printer_operation_begin())reply=PRINTER_MAINT_BUSY;
         if(reply==PRINTER_MAINT_ACCEPTED){
             s_job.state=JOB_STATE_MAINTAINING;s_job.maintenance_mode=mode;s_status.work=1;
-            if(!hw_printer_start_maintenance_async(mode)){s_job.state=JOB_STATE_IDLE;s_status.work=0;reply=PRINTER_MAINT_UNAVAILABLE;}
+            if(!hw_printer_start_maintenance_async(mode)){
+                s_job.state=JOB_STATE_IDLE;s_status.work=0;reply=PRINTER_MAINT_UNAVAILABLE;
+                printer_operation_end();
+            }
         }
         send_dn20_response(6,8,2,&reply,1);
         if(reply==PRINTER_MAINT_ACCEPTED)printer_report_status();
@@ -69,8 +73,9 @@ static void audit_command(const uint8_t *frame, uint32_t len)
             off += n;
         }
         uint8_t refused = 1;
-        if (valid && seen == 7 && length && length <= 4U * 1024U * 1024U &&
-            s_job.state == JOB_STATE_IDLE && hw_printer_prepare_buffer(length)) {
+        bool reserved = valid && seen == 7 && length && length <= 4U * 1024U * 1024U &&
+            s_job.state == JOB_STATE_IDLE && printer_operation_begin();
+        if (reserved && hw_printer_prepare_buffer(length)) {
             memset(&s_job, 0, sizeof(s_job));
             s_job.task_id = id;
             s_job.total_bin_len = length;
@@ -83,6 +88,7 @@ static void audit_command(const uint8_t *frame, uint32_t len)
             os_printf("[AUDIT_START] task=%u expected_len=%lu expected_crc32=%08lX\r\n",
                       id, (unsigned long)length, (unsigned long)crc);
         } else {
+            if (reserved) printer_operation_end();
             os_printf("[AUDIT_ERROR] start rejected: invalid metadata, busy or allocation failed\r\n");
         }
         send_dn20_response(6, 3, 2, &refused, 1);
@@ -108,6 +114,7 @@ static void audit_command(const uint8_t *frame, uint32_t len)
             s_job.state = JOB_STATE_IDLE;
             s_status.work = 0;
             s_status.fault |= 8;
+            printer_operation_end();
             return;
         }
         s_job.state = JOB_STATE_PRINTING; /* worker owns buffer until audit ends */
@@ -135,6 +142,7 @@ static void printer_audit_feed(const uint8_t *data, uint32_t len)
                 s_status.work = 0;
                 s_status.fault |= 8;
                 audit_frame_used = 0;
+                printer_operation_end();
                 return;
             }
             s_job.running_crc = printer_crc32_update(s_job.running_crc, data, n);

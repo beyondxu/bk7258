@@ -48,8 +48,8 @@ bool printer_panel_shutting_down(void)
 
 void printer_panel_buzzer(bool on)
 {
-    if (!s_buzzer_ready) return;
-    if (on && !printer_panel_shutting_down()) {
+    if (!s_buzzer_ready || printer_panel_shutting_down()) return;
+    if (on) {
         (void)bk_pwm_start(PRINTER_BUZZER_PWM);
         /* Power-key shutdown may preempt the start. */
         if (!printer_panel_shutting_down()) return;
@@ -67,7 +67,14 @@ void printer_panel_beep(void)
 void printer_panel_shutdown(void)
 {
     __atomic_store_n(&s_panel_shutdown, true, __ATOMIC_RELEASE);
-    printer_panel_buzzer(false);
+    if (s_buzzer_ready) (void)bk_pwm_stop(PRINTER_BUZZER_PWM);
+}
+
+void printer_panel_shutdown_beep(void)
+{
+    if (!s_buzzer_ready || bk_pwm_start(PRINTER_BUZZER_PWM) != BK_OK) return;
+    rtos_delay_milliseconds(120U);
+    (void)bk_pwm_stop(PRINTER_BUZZER_PWM);
 }
 
 bool printer_panel_paper_ready(void)

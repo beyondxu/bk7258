@@ -9,6 +9,7 @@
 #include "tph_driver.h"
 #include "printer_diagnostics.h"
 #include "printer_panel.h"
+#include "printer_protocol.h"
 #include "printer_canvas_geometry.h"
 #include "motor_sdk_driver.h"
 #include "ble_printer_service.h"
@@ -64,6 +65,7 @@ void pwr_early_hold_power(void) {
 
 void pwr_system_shutdown(void) {
     os_printf("\r\n>>> Starting System Safe Shutdown Sequence... <<<\r\n");
+    printer_protocol_block_for_shutdown();
 #if PRINTER_USER_FEEDBACK
     printer_panel_shutdown();
 #endif
@@ -75,6 +77,10 @@ void pwr_system_shutdown(void) {
         rtos_delay_milliseconds(50);
     }
     rtos_delay_milliseconds(100); 
+#if PRINTER_USER_FEEDBACK
+    printer_panel_shutdown_beep();
+#endif
+    os_printf("[PWR_OFF] release_hold_gpio=14\r\n");
     GPIO_DOWN(PIN_POWER_HOLD);
     while (1) { rtos_delay_milliseconds(1000); }
 }
@@ -99,6 +105,10 @@ static void pwr_key_monitor_task(void *arg) {
             }
         } else {
             press_duration_ms = 0;
+            if (printer_protocol_try_idle_shutdown()) {
+                os_printf("[PWR_AUTO_OFF] idle_ms=%u\r\n", PRINTER_AUTO_POWER_OFF_IDLE_MS);
+                pwr_system_shutdown();
+            }
         }
     }
 }
