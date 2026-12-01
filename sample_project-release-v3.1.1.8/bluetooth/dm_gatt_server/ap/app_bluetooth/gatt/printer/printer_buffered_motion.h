@@ -191,8 +191,11 @@ static int printer_execute_buffered_scan(const uint8_t*columns,uint8_t direction
  if(!page_turn){
   result=printer_buffered_set_direction(direction);if(result)goto stop;
  }
+ uint32_t upload_us=0U;
  if(columns){
+  const uint64_t upload_start=bk_aon_rtc_get_us();
   if(tph_line_prepare(columns,PRINTER_CANVAS_COLUMN_US,&ticket)!=BK_OK){result=-13;goto stop;}
+  upload_us=(uint32_t)(bk_aon_rtc_get_us()-upload_start);
   armed=1;
  }
  /* Cache the next printed band during the endpoint hold. Its first
@@ -248,7 +251,7 @@ static int printer_execute_buffered_scan(const uint8_t*columns,uint8_t direction
  s_bidi_at_wiper=!direction&&s_bidi_left_offset==printer_buffered_seal_offset();
  if(optical_end){s_oc3_hit=0U;s_buf_error=0U;os_printf("[OC3_ENDPOINT] gpio=24 print_row_complete next=LEFT no_page_failure\r\n");}
  s_buf_endpoint_page_scan=page_scan&&!optical_end;
- os_printf("[BUFFERED_SCAN] direction=%s blank=%u code=0 pulses=%lu columns=%lu prepare_us=%lu motion_us=%lu cruise_step_us=%u step_high_us=%u max_irq_gap_us=%lu cruise_max_gap_us=%lu page_turn_us=%lu one_start_SYNC ink_position_unverified\r\n",direction?"RIGHT":"LEFT",columns?0U:1U,(unsigned long)s_buf_steps,(unsigned long)s_blank_spi_columns,(unsigned long)prepare_us,(unsigned long)(bk_aon_rtc_get_us()-begin),(unsigned)cruise_step_us,PRINTER_CANVAS_STEP_HIGH_US,(unsigned long)s_buf_max_gap,(unsigned long)s_buf_cruise_max_gap,(unsigned long)page_turn_us);
+ os_printf("[BUFFERED_SCAN] direction=%s blank=%u code=0 pulses=%lu columns=%lu prepare_us=%lu motion_us=%lu cruise_step_us=%u step_high_us=%u max_irq_gap_us=%lu cruise_max_gap_us=%lu page_turn_us=%lu upload_us=%lu one_start_SYNC ink_position_unverified\r\n",direction?"RIGHT":"LEFT",columns?0U:1U,(unsigned long)s_buf_steps,(unsigned long)s_blank_spi_columns,(unsigned long)prepare_us,(unsigned long)(bk_aon_rtc_get_us()-begin),(unsigned)cruise_step_us,PRINTER_CANVAS_STEP_HIGH_US,(unsigned long)s_buf_max_gap,(unsigned long)s_buf_cruise_max_gap,(unsigned long)page_turn_us,(unsigned long)upload_us);
  return 0;
 stop:
  printer_buffered_stop();

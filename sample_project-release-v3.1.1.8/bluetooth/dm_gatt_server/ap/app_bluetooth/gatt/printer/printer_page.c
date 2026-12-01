@@ -98,30 +98,45 @@ static int render_band(const printer_page_t *page, uint32_t first_row, uint32_t 
         if (printer_map_route(ch,row,&cfg,&route) || page->width+route.delay_columns>PRINTER_PAGE_COLUMNS) return -1;
     }
     memset(columns,0,PRINTER_PAGE_COLUMNS*100U); memset(dots,0,3U*sizeof(*dots));
-    for (uint32_t ch=0;ch<3;++ch) for (uint32_t row=0;row<nozzle_rows;++row) {
-        uint32_t y=first_row+row;
-        if (y>=page->height) continue;
-        printer_map_route_t route;
-        if (printer_map_route(ch,row,&cfg,&route)) return -1;
-        printer_interlace_choices_t choices;
-        if (interlace) {
-            uint32_t eligible = y / rows + 1U;
-            if (eligible > 192U / rows) eligible = 192U / rows;
-            choices = printer_interlace_choices(cfg.first_nozzle + y % rows, rows, eligible);
-        }
-        for (uint32_t x=0;x<page->width;++x) {
-            const uint8_t *p=page->planes+ch*page->width*page->stride+x*page->stride;
-            /* Assign each source pixel to one eligible nozzle block, shared
-             * by CMY and both scan directions. y = paper_origin + nozzle_row.
-             * Leading rows have fewer eligible blocks; no extra feed/margin.
-             */
-            if (bit(p,y) && (!interlace || row / rows == printer_interlace_block(x, y, &choices))) {
-                uint32_t dx=(reverse?page->width-1U-x:x)+route.delay_columns;
-                columns[dx*100U+route.slot]|=(uint8_t)route.mask;
-                ++dots[ch];
+    uint32_t active_rows = page->height - first_row;
+    if (active_rows > nozzle_rows) active_rows = nozzle_rows;
+    for (uint32_t ch = 0; ch < 3; ++ch) {
+        const uint8_t *plane = page->planes + ch * page->width * page->stride;
+        for (uint32_t row = 0; row < active_rows;) {
+            const uint32_t y = first_row + row;
+            const uint32_t bit_offset = y % 8U;
+            uint32_t count = 8U - bit_offset;
+            if (count > active_rows - row) count = active_rows - row;
+            printer_map_route_t routes[8];
+            printer_interlace_choices_t choices[8];
+            for (uint32_t i = 0; i < count; ++i) {
+                if (printer_map_route(ch, row + i, &cfg, &routes[i])) return -1;
+                if (interlace) {
+                    const uint32_t source_y = y + i;
+                    uint32_t eligible = source_y / rows + 1U;
+                    if (eligible > 192U / rows) eligible = 192U / rows;
+                    choices[i] = printer_interlace_choices(cfg.first_nozzle + source_y % rows, rows, eligible);
+                }
             }
+            const unsigned mask = ((1U << count) - 1U) << (8U - bit_offset - count);
+            /* Read each packed source byte once and visit only its set pixels. */
+            const uint8_t *source = plane + y / 8U;
+            for (uint32_t x = 0; x < page->width; ++x, source += page->stride) {
+                unsigned pixels = *source & mask;
+                const uint32_t base_x = reverse ? page->width - 1U - x : x;
+                while (pixels) {
+                    const uint32_t i = (uint32_t)__builtin_clz(pixels) - 24U - bit_offset;
+                    pixels &= ~(0x80U >> (bit_offset + i));
+                    if (interlace && (row + i) / rows != printer_interlace_block(x, y + i, &choices[i])) continue;
+                    const printer_map_route_t route = routes[i];
+                    columns[(base_x + route.delay_columns) * 100U + route.slot] |= (uint8_t)route.mask;
+                    ++dots[ch];
+                }
+            }
+            /* Keep periodic scheduling points without sleeping on every byte. */
+            if (yield_cpu && row / 32U != (row + count) / 32U) yield_cpu();
+            row += count;
         }
-        if (yield_cpu && (row&7U)==7U) yield_cpu();
     }
     return 0;
 }
