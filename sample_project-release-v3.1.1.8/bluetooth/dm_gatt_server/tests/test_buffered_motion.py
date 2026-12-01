@@ -54,10 +54,15 @@ static void delay_us(unsigned n){assert(n==PRINTER_CANVAS_STEP_HIGH_US||n==50);n
 static uint64_t last_step_fall;
 static bool last_step_was_wipe;
 static bool test_wipe_profile(void);
+static bool test_page_endpoint(void);
+static unsigned short_page_turns[2];
 static void check_turn_hold(void){
  if(!last_step_fall)return;
  if(last_step_was_wipe){
   if(oc3_level)assert(now_us-last_step_fall<1000000U);
+ }else if(test_page_endpoint()&&now_us-last_step_fall<500000U){
+  assert(now_us-last_step_fall>=400000U);
+  ++short_page_turns[dir];
  }else{
   assert(now_us-last_step_fall>=1000000U);
  }
@@ -70,10 +75,10 @@ static void up(unsigned p){
  if(have_step_rise&&prior_step_period==68U&&timer_period==68U){assert(now_us-step_rise_us==68U);++full_travel_edges[dir];}
  if(have_step_rise&&prior_step_period==164U&&timer_period==164U){assert(now_us-step_rise_us==164U);++slow_wipe_edges;}
  if(have_step_rise&&prior_step_period==77U&&timer_period==77U){
-  assert(now_us-step_rise_us==77U);
-  if(test_wipe_profile())++page_short_edges;
-  else if(cache.state==PL_ARMED||cache.state==PL_RUNNING||cache.state==PL_DONE)++image_cruise_edges;
+  assert(test_wipe_profile()&&now_us-step_rise_us==77U);
+  ++page_short_edges;
  }
+ if(have_step_rise&&prior_step_period==64U&&timer_period==64U){assert(now_us-step_rise_us==64U);++image_cruise_edges;}
  prior_step_period=timer_period;have_step_rise=1;step_rise_us=now_us;step=1;pos+=dir?1:-1;
  if(pos>max_pos)max_pos=pos;
  assert(pos>=(int32_t)PRINTER_OC3_REFERENCE_STEPS-(int32_t)PRINTER_OC3_PREP_RETURN_STEPS-23&&pos<=(int32_t)PRINTER_OC3_PREP_SEARCH_STEPS);
@@ -106,7 +111,12 @@ static unsigned bk_gpio_get_input(unsigned pin){assert(pin==0);return !sync_high
 static bk_err_t wait_hc32_level(unsigned level){assert(!timer_enabled);return bk_gpio_get_input(0)==level?0:0;}
 static bk_err_t bk_spi_read_bytes(unsigned id,void*p,unsigned n){assert(id==1&&n==100&&!timer_enabled);pl_status(&cache,p);if(mode==1)((uint8_t*)p)[2]^=1;return 0;}
 static bk_err_t tph_mcu_set_head_power(uint8_t on){assert(!on&&!timer_enabled);cache.state=PL_IDLE;cache.error=PL_OK;return 0;}
-static bk_err_t tph_fire_raw_column_bytes(const uint8_t*p){assert(!timer_enabled);if(mode==2&&cache.state==PL_LOADING&&cache.received==500){uint8_t bad[100];memcpy(bad,p,100);bad[8]^=1;pl_receive(&cache,bad);}else pl_receive(&cache,p);return 0;}
+static bk_err_t tph_fire_raw_column_bytes(const uint8_t*p){
+ assert(!timer_enabled);
+ if(mode==29&&cache.state==PL_LOADING&&cache.received==PL_COLUMNS-1U)advance(420000U);
+ if(mode==2&&cache.state==PL_LOADING&&cache.received==500){uint8_t bad[100];memcpy(bad,p,100);bad[8]^=1;pl_receive(&cache,bad);}else pl_receive(&cache,p);
+ return 0;
+}
 TRANSPORT
 static int bk_timer_driver_init(void){return 0;}
 static uint32_t bk_timer_get_enable_status(void){return mode==3?(1U<<4):timer_enabled?(1U<<4):0;}
@@ -121,6 +131,7 @@ static void printer_bidirectional_abort(void);
 static int motor_page_load_keep_power_guarded(uint32_t,uint8_t,uint32_t*,int(*)(void));
 #include "printer_buffered_motion.h"
 static bool test_wipe_profile(void){return s_buf_short_step_us!=0;}
+static bool test_page_endpoint(void){return s_buf_endpoint_page_scan;}
 static void printer_bidirectional_abort(void){printer_buffered_stop();boost=0;s_bidi_power=false;s_bidi_known=false;}
 #ifndef TEST_LOAD_STEPS
 #define TEST_LOAD_STEPS 702U
@@ -187,9 +198,9 @@ int main(int argc,char**argv){
   printer_buffered_stop();free(row);puts("PASS wipe optical recovery restores fast positioning profile");return 0;
  }
  if(mode==29){
-  assert(PRINTER_CANVAS_STEP_US==77U&&PRINTER_CANVAS_COLUMN_US==632U);
+  assert(PRINTER_CANVAS_STEP_US==64U&&PRINTER_CANVAS_COLUMN_US==525U);
   assert(PL_START_PERIOD_US==400U&&PL_RAMP_STEPS==64U&&PRINTER_CANVAS_RAMP_STEPS==64U);
-  assert(PRINTER_CANVAS_STEP_HIGH_US==27U&&PRINTER_CANVAS_STEP_US-PRINTER_CANVAS_STEP_HIGH_US==50U);
+  assert(PRINTER_CANVAS_STEP_HIGH_US==27U&&PRINTER_CANVAS_STEP_US-PRINTER_CANVAS_STEP_HIGH_US==37U);
   /* Whole-microsecond column rounding stays within0.1% of the old pitch. */
   int32_t pitch_error=(int32_t)(PRINTER_CANVAS_COLUMN_US*120U)-(int32_t)(PRINTER_CANVAS_STEP_US*985U);
   assert(pitch_error>-(int32_t)PRINTER_CANVAS_STEP_US&&pitch_error<(int32_t)PRINTER_CANVAS_STEP_US);
@@ -205,6 +216,8 @@ int main(int argc,char**argv){
   assert(!printer_startup_prepare(1U)&&pos==0&&total_paper==4212);
   assert(!printer_execute_buffered_line(row,1)&&pos==10473);
   assert(!printer_execute_buffered_line(row,0)&&pos==0);
+  assert(!printer_execute_buffered_line(NULL,1)&&pos==10473);
+  assert(short_page_turns[0]==1U&&short_page_turns[1]==1U);
   assert(image_cruise_edges>20000U);
   assert(!printer_bidirectional_finish()&&pos==-374);
   free(row);puts("PASS unified service11221, print10473, each endpoint inset374, feed unchanged");return 0;

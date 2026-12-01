@@ -50,23 +50,28 @@ static uint32_t s_buf_oc3_high_since;
 static volatile uint32_t s_buf_sync_us;
 static volatile uint64_t s_buf_endpoint_us;
 static volatile uint8_t s_buf_endpoint_direction,s_buf_endpoint_seen;
+static volatile bool s_buf_endpoint_page_scan;
 /* GPIO24 can interrupt a high pulse, and the RTC rounds to a tick. */
 #define PRINTER_TURN_HOLD_US 1000064U
 static void printer_buffered_record_endpoint(uint64_t now){
  s_buf_endpoint_us=now;
  s_buf_endpoint_direction=s_buf_direction;
+ s_buf_endpoint_page_scan=false;
  s_buf_endpoint_seen=1U;
 }
-static int printer_buffered_set_direction(uint8_t direction){
+static int printer_buffered_set_direction_after_hold(uint8_t direction,uint32_t hold_us){
  if(s_buf_endpoint_seen&&s_buf_endpoint_direction!=direction){
   unsigned polls=0U;
-  while(bk_aon_rtc_get_us()-s_buf_endpoint_us<PRINTER_TURN_HOLD_US){
+  while(bk_aon_rtc_get_us()-s_buf_endpoint_us<hold_us){
    if(++polls>2000U)return -14;
    rtos_delay_milliseconds(1U);
   }
  }
  if(direction)GPIO_UP(TPH_MOT_DIR);else GPIO_DOWN(TPH_MOT_DIR);
  return 0;
+}
+static int printer_buffered_set_direction(uint8_t direction){
+ return printer_buffered_set_direction_after_hold(direction,PRINTER_TURN_HOLD_US);
 }
 static uint32_t printer_buffered_ramp_steps(void){return s_buf_ink?PRINTER_CANVAS_RAMP_STEPS:PL_RAMP_STEPS;}
 static uint32_t printer_buffered_period(uint32_t i){
@@ -160,7 +165,7 @@ static int printer_buffered_claim(void){
  s_buf_claimed=1U;return 0;
 }
 /* This function performs ALL SPI operations while the timer is stopped. */
-static int printer_execute_buffered_line_at_speed(const uint8_t*columns,uint8_t direction,uint32_t cruise_step_us){
+static int printer_execute_buffered_scan(const uint8_t*columns,uint8_t direction,uint32_t cruise_step_us,bool page_scan){
  tph_line_ticket_t ticket={0};
  int result=0,armed=0;
  if(direction>1U)return -1;
@@ -182,10 +187,21 @@ static int printer_execute_buffered_line_at_speed(const uint8_t*columns,uint8_t 
  s_blank_spi_columns=0;s_blank_spi_steps[0]=s_blank_spi_steps[1]=0;
  uint64_t prepare_start=bk_aon_rtc_get_us();
  if(printer_bidi_power_up()!=0){result=-8;goto stop;}
- result=printer_buffered_set_direction(direction);if(result)goto stop;
+ const bool page_turn=page_scan&&s_buf_endpoint_seen&&s_buf_endpoint_page_scan&&s_buf_endpoint_direction!=direction;
+ if(!page_turn){
+  result=printer_buffered_set_direction(direction);if(result)goto stop;
+ }
  if(columns){
   if(tph_line_prepare(columns,PRINTER_CANVAS_COLUMN_US,&ticket)!=BK_OK){result=-13;goto stop;}
   armed=1;
+ }
+ /* Cache the next printed band during the endpoint hold. Its first
+  * firing still waits for SYNC from the motion timer at the image origin. */
+ uint32_t page_turn_us=0U;
+ if(page_turn){
+  result=printer_buffered_set_direction_after_hold(direction,PRINTER_PAGE_TURN_HOLD_US);
+  if(result)goto stop;
+  page_turn_us=(uint32_t)(bk_aon_rtc_get_us()-s_buf_endpoint_us);
  }
  uint32_t prepare_us=(uint32_t)(bk_aon_rtc_get_us()-prepare_start);
  delay_us(50U);
@@ -231,7 +247,8 @@ static int printer_execute_buffered_line_at_speed(const uint8_t*columns,uint8_t 
  if(!direction)s_bidi_left_offset=0;
  s_bidi_at_wiper=!direction&&s_bidi_left_offset==printer_buffered_seal_offset();
  if(optical_end){s_oc3_hit=0U;s_buf_error=0U;os_printf("[OC3_ENDPOINT] gpio=24 print_row_complete next=LEFT no_page_failure\r\n");}
- os_printf("[BUFFERED_SCAN] direction=%s blank=%u code=0 pulses=%lu columns=%lu prepare_us=%lu motion_us=%lu cruise_step_us=%u step_high_us=%u max_irq_gap_us=%lu cruise_max_gap_us=%lu one_start_SYNC ink_position_unverified\r\n",direction?"RIGHT":"LEFT",columns?0U:1U,(unsigned long)s_buf_steps,(unsigned long)s_blank_spi_columns,(unsigned long)prepare_us,(unsigned long)(bk_aon_rtc_get_us()-begin),(unsigned)cruise_step_us,PRINTER_CANVAS_STEP_HIGH_US,(unsigned long)s_buf_max_gap,(unsigned long)s_buf_cruise_max_gap);
+ s_buf_endpoint_page_scan=page_scan&&!optical_end;
+ os_printf("[BUFFERED_SCAN] direction=%s blank=%u code=0 pulses=%lu columns=%lu prepare_us=%lu motion_us=%lu cruise_step_us=%u step_high_us=%u max_irq_gap_us=%lu cruise_max_gap_us=%lu page_turn_us=%lu one_start_SYNC ink_position_unverified\r\n",direction?"RIGHT":"LEFT",columns?0U:1U,(unsigned long)s_buf_steps,(unsigned long)s_blank_spi_columns,(unsigned long)prepare_us,(unsigned long)(bk_aon_rtc_get_us()-begin),(unsigned)cruise_step_us,PRINTER_CANVAS_STEP_HIGH_US,(unsigned long)s_buf_max_gap,(unsigned long)s_buf_cruise_max_gap,(unsigned long)page_turn_us);
  return 0;
 stop:
  printer_buffered_stop();
@@ -242,7 +259,10 @@ stop:
  return result;
 }
 static int printer_execute_buffered_line(const uint8_t*columns,uint8_t direction){
- return printer_execute_buffered_line_at_speed(columns,direction,columns?PRINTER_CANVAS_STEP_US:PRINTER_CANVAS_BLANK_STEP_US);
+ return printer_execute_buffered_scan(columns,direction,columns?PRINTER_CANVAS_STEP_US:PRINTER_CANVAS_BLANK_STEP_US,true);
+}
+static inline int printer_execute_buffered_line_at_speed(const uint8_t*columns,uint8_t direction,uint32_t cruise_step_us){
+ return printer_execute_buffered_scan(columns,direction,cruise_step_us,false);
 }
 /* Head-OFF positioning between maintenance and print anchors. Never changes
  * the image stroke or its first-column timing. No SPI while the timer runs. */
