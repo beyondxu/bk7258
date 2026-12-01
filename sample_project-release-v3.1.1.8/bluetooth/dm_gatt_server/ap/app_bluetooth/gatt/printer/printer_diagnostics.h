@@ -109,7 +109,7 @@
 #endif
 
 #ifndef PRINTER_NOZZLE_CHECK
-#define PRINTER_NOZZLE_CHECK 0 /* keep the 600-nozzle short-line test available */
+#define PRINTER_NOZZLE_CHECK 1 /* diagnostic branch: one short line per nozzle */
 #endif
 
 /* Requires matching HC32 LBUFv1 firmware: cache the full row before moving. */
