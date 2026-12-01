@@ -60,8 +60,8 @@ static void check_turn_hold(void){
  if(!last_step_fall)return;
  if(last_step_was_wipe){
   if(oc3_level)assert(now_us-last_step_fall<1000000U);
- }else if(test_page_endpoint()&&now_us-last_step_fall<500000U){
-  assert(now_us-last_step_fall>=400000U);
+ }else if(test_page_endpoint()&&now_us-last_step_fall<300000U){
+  assert(now_us-last_step_fall>=200000U);
   ++short_page_turns[dir];
  }else{
   assert(now_us-last_step_fall>=1000000U);
@@ -78,7 +78,7 @@ static void up(unsigned p){
   assert(test_wipe_profile()&&now_us-step_rise_us==77U);
   ++page_short_edges;
  }
- if(have_step_rise&&prior_step_period==64U&&timer_period==64U){assert(now_us-step_rise_us==64U);++image_cruise_edges;}
+ if(have_step_rise&&prior_step_period==53U&&timer_period==53U){assert(now_us-step_rise_us==53U);++image_cruise_edges;}
  prior_step_period=timer_period;have_step_rise=1;step_rise_us=now_us;step=1;pos+=dir?1:-1;
  if(pos>max_pos)max_pos=pos;
  assert(pos>=(int32_t)PRINTER_OC3_REFERENCE_STEPS-(int32_t)PRINTER_OC3_PREP_RETURN_STEPS-23&&pos<=(int32_t)PRINTER_OC3_PREP_SEARCH_STEPS);
@@ -109,11 +109,17 @@ static void bk_gpio_set_output_low(unsigned pin){
 static void bk_gpio_set_output_high(unsigned pin){assert(pin==1);sync_high=1;if(cache.state==PL_RUNNING)pl_fail(&cache,PL_CANCELED);}
 static unsigned bk_gpio_get_input(unsigned pin){assert(pin==0);return !sync_high&&(cache.state==PL_RUNNING||cache.state==PL_DONE)?0U:1U;}
 static bk_err_t wait_hc32_level(unsigned level){assert(!timer_enabled);return bk_gpio_get_input(0)==level?0:0;}
-static bk_err_t bk_spi_read_bytes(unsigned id,void*p,unsigned n){assert(id==1&&n==100&&!timer_enabled);pl_status(&cache,p);if(mode==1)((uint8_t*)p)[2]^=1;return 0;}
+static bk_err_t bk_spi_read_bytes(unsigned id,void*p,unsigned n){
+ assert(id==1&&n==100&&!timer_enabled);pl_status(&cache,p);
+ uint8_t *status=p;
+ if(mode==1)status[2]^=1;
+ if(mode==32){status[10]&=~PL_CAP_NORMAL_435US;pl_put32(status+96,pl_crc(status,96));}
+ return 0;
+}
 static bk_err_t tph_mcu_set_head_power(uint8_t on){assert(!on&&!timer_enabled);cache.state=PL_IDLE;cache.error=PL_OK;return 0;}
 static bk_err_t tph_fire_raw_column_bytes(const uint8_t*p){
  assert(!timer_enabled);
- if(mode==29&&cache.state==PL_LOADING&&cache.received==PL_COLUMNS-1U)advance(420000U);
+ if(mode==29&&cache.state==PL_LOADING&&cache.received==PL_COLUMNS-1U)advance(220000U);
  if(mode==2&&cache.state==PL_LOADING&&cache.received==500){uint8_t bad[100];memcpy(bad,p,100);bad[8]^=1;pl_receive(&cache,bad);}else pl_receive(&cache,p);
  return 0;
 }
@@ -124,7 +130,7 @@ static uint32_t bk_timer_get_period(timer_id_t id){assert(id==4);return timer_re
 static int bk_timer_stop(timer_id_t id){assert(id==4);timer_enabled=0;return 0;}
 static int bk_timer_cancel(timer_id_t id){assert(id==4&&!timer_enabled);timer_reserved=0;return 0;}
 static int bk_timer_start_us(timer_id_t id,unsigned period,timer_isr_t cb){assert(id==4&&!timer_enabled);assert(period==400U);timer_period=period;timer_reserved=period;callback=cb;timer_enabled=1;next_bk=now_us+period;return 0;}
-static int bk_timer_set_period_us(timer_id_t id,unsigned period){assert(id==4&&timer_enabled);assert(period>=64U&&period<=400U);timer_period=period;timer_reserved=period;return 0;}
+static int bk_timer_set_period_us(timer_id_t id,unsigned period){assert(id==4&&timer_enabled);assert(period>=53U&&period<=400U);timer_period=period;timer_reserved=period;return 0;}
 static void rtos_delay_milliseconds(unsigned n){assert(n==1);advance(mode==5?7000U:1000U);}
 static int printer_bidi_power_up(void){boost=1;s_bidi_power=true;return 0;}
 static void printer_bidirectional_abort(void);
@@ -186,6 +192,12 @@ static void advance(unsigned us){
 int main(int argc,char**argv){
  assert(argc==2);mode=atoi(argv[1]);if(mode>=6){pos=-(int32_t)PRINTER_MAINTENANCE_EXTRA_STEPS;s_bidi_left_offset=pos;s_bidi_at_wiper=true;}
  uint8_t*row=malloc(PL_ROW_BYTES);for(unsigned i=0;i<PL_ROW_BYTES;i++)row[i]=(i*7+i/100)&63U;
+ if(mode==32){
+  tph_line_ticket_t ticket={0};
+  assert(tph_line_prepare(row,435U,&ticket)==BK_FAIL);
+  assert(cache.state==PL_IDLE&&!cache.received&&!hc_fires&&!timer_enabled);
+  free(row);return 0;
+ }
  if(mode==28){
   assert(printer_buffered_boot_round_trip()==PRINTER_OC3_NOT_FOUND&&!s_bidi_known);
   assert(pos==(int32_t)PRINTER_OC3_BOOT_SEARCH_STEPS-(int32_t)PRINTER_MAINTENANCE_EXTRA_STEPS&&!timer_enabled&&!load_calls&&!hc_fires);
@@ -198,13 +210,13 @@ int main(int argc,char**argv){
   printer_buffered_stop();free(row);puts("PASS wipe optical recovery restores fast positioning profile");return 0;
  }
  if(mode==29){
-  assert(PRINTER_CANVAS_STEP_US==64U&&PRINTER_CANVAS_COLUMN_US==525U);
+  assert(PRINTER_CANVAS_STEP_US==53U&&PRINTER_CANVAS_COLUMN_US==435U);
   assert(PL_START_PERIOD_US==400U&&PL_RAMP_STEPS==64U&&PRINTER_CANVAS_RAMP_STEPS==64U);
-  assert(PRINTER_CANVAS_STEP_HIGH_US==27U&&PRINTER_CANVAS_STEP_US-PRINTER_CANVAS_STEP_HIGH_US==37U);
+  assert(PRINTER_CANVAS_STEP_HIGH_US==27U&&PRINTER_CANVAS_STEP_US-PRINTER_CANVAS_STEP_HIGH_US==26U);
   /* Whole-microsecond column rounding stays within0.1% of the old pitch. */
   int32_t pitch_error=(int32_t)(PRINTER_CANVAS_COLUMN_US*120U)-(int32_t)(PRINTER_CANVAS_STEP_US*985U);
   assert(pitch_error>-(int32_t)PRINTER_CANVAS_STEP_US&&pitch_error<(int32_t)PRINTER_CANVAS_STEP_US);
-  assert(PRINTER_CANVAS_COLUMN_US>=PL_MIN_PERIOD_US);
+  assert(PRINTER_CANVAS_COLUMN_US==PL_NORMAL_FAST_PERIOD_US);
   assert(PRINTER_SERVICE_SPAN_STEPS==10473U);
   assert(PRINTER_MAINTENANCE_SPAN_STEPS==11221U);
   assert(PRINTER_MAINTENANCE_SPAN_STEPS-PRINTER_SERVICE_SPAN_STEPS==748U);
@@ -356,7 +368,7 @@ int main(int argc,char**argv){
 with tempfile.TemporaryDirectory() as t:
  p=Path(t);(p/'test.c').write_text(h);(p/'driver').mkdir();(p/'driver/timer.h').write_text('/* timer API provided by deterministic test platform */\n')
  subprocess.run(['cc','-std=c99','-O1','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(p),'-I'+str(D),'-I'+str(H),str(p/'test.c'),'-o',str(p/'test')],check=True)
- for mode in list(range(25))+[28,29,31]:subprocess.run([str(p/'test'),str(mode)],check=True,env={**os.environ,'ASAN_OPTIONS':'detect_leaks=0'})
+ for mode in list(range(25))+[28,29,31,32]:subprocess.run([str(p/'test'),str(mode)],check=True,env={**os.environ,'ASAN_OPTIONS':'detect_leaks=0'})
 
  # Also exercise the explicitly disabled loading configuration.
  subprocess.run(['cc','-std=c99','-O1','-Wall','-Wextra','-Werror','-DTEST_LOAD_STEPS=0','-fsanitize=address,undefined','-I'+str(p),'-I'+str(D),'-I'+str(H),str(p/'test.c'),'-o',str(p/'test-zero')],check=True)
