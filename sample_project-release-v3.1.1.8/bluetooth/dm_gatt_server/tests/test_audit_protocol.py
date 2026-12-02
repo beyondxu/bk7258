@@ -200,7 +200,7 @@ with tempfile.TemporaryDirectory() as tmp:
  for name in ('components/log.h','os/mem.h','os/str.h','os/os.h'):
   p=root/name;p.parent.mkdir(exist_ok=True);p.write_text('/* host stub */\n')
  (root/'test.c').write_text(harness)
- subprocess.run(['cc','-std=c99','-fsanitize=address,undefined','-g','-I',tmp,str(root/'test.c'),'-o',str(root/'test')],check=True)
+ subprocess.run(['cc','-std=c99','-DPRINTER_APP_PAYLOAD_AUDIT=0','-fsanitize=address,undefined','-g','-I',tmp,str(root/'test.c'),'-o',str(root/'test')],check=True)
  subprocess.run([str(root/'test')],check=True,env={**os.environ,"ASAN_OPTIONS":"detect_leaks=0"})
  # Disabled waste builds refuse both default/explicit requests, without silently
  # falling back to paper ink; the original legacy parser also refuses safely.

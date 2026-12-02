@@ -37,6 +37,17 @@ static void printer_protocol_audit_complete(uint32_t length,uint32_t crc) {
  assert(length==9 && crc==0xCBF43926);
  assert(!s_print_buffer && s_buffer_len==0);++completed;
 }
+#if PRINTER_APP_PAYLOAD_AUDIT
+static bool printer_protocol_job_buffer_valid(uint32_t n, uint32_t crc) {
+ assert(n==9 && crc==0xCBF43926);return true;
+}
+static int printer_run_app_payload_audit(const uint8_t *p, uint32_t n) {
+ assert(n==9 && !memcmp(p,"123456789",9));++mapping_calls;return 0;
+}
+static void printer_protocol_payload_complete(uint32_t n,uint32_t crc,int result) {
+ assert(result==0);printer_protocol_audit_complete(n,crc);
+}
+#endif
 BUFFERS
 WORKER
 int main(void) {
@@ -54,5 +65,6 @@ int main(void) {
 '''.replace('DIAGNOSTICS',str(base/'printer_diagnostics.h')).replace('UTILS',str(base/'printer_audit_utils.h')).replace('BUFFERS',buffers).replace('WORKER',worker)
 with tempfile.TemporaryDirectory() as tmp:
  p=Path(tmp);(p/'test.c').write_text(harness)
- subprocess.run(['cc','-std=c99','-DPRINTER_BOUNDED_PRINT=0','-DPRINTER_FULL_PAGE=0','-DPRINTER_IDLE_AB=0','-DPRINTER_MAP_AUDIT=1','-DPRINTER_AUDIT_DUMP_MAX_BYTES=65536','-fsanitize=address,undefined',str(p/'test.c'),'-o',str(p/'test')],check=True)
- subprocess.run([str(p/'test')],check=True,env={**os.environ,'ASAN_OPTIONS':'detect_leaks=0'})
+ for payload_mode in (0,1):
+  subprocess.run(['cc','-std=c99',f'-DPRINTER_APP_PAYLOAD_AUDIT={payload_mode}','-DPRINTER_BOUNDED_PRINT=0','-DPRINTER_FULL_PAGE=0','-DPRINTER_IDLE_AB=0','-DPRINTER_MAP_AUDIT=1','-DPRINTER_AUDIT_DUMP_MAX_BYTES=65536','-fsanitize=address,undefined',str(p/'test.c'),'-o',str(p/'test')],check=True)
+  subprocess.run([str(p/'test')],check=True,env={**os.environ,'ASAN_OPTIONS':'detect_leaks=0'})

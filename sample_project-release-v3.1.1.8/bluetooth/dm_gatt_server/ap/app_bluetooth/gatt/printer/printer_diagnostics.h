@@ -47,7 +47,10 @@
 
 /* Inspect the actual APP BIN; no fixed recipe, head, motion or HC32 link. */
 #ifndef PRINTER_APP_PAYLOAD_AUDIT
-#define PRINTER_APP_PAYLOAD_AUDIT 0
+#define PRINTER_APP_PAYLOAD_AUDIT 1 /* dedicated capture-only photo diagnostic */
+#endif
+#ifndef PRINTER_APP_AUDIT_EXPORT_LIMIT_BYTES
+#define PRINTER_APP_AUDIT_EXPORT_LIMIT_BYTES (768U * 1024U)
 #endif
 
 /* S1 control: same addresses, data masks, motion and dose as fixed S2. */

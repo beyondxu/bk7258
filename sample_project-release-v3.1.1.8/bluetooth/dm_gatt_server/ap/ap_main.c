@@ -417,7 +417,8 @@ static void app_printer_task_entry(void *arg) {
 		rtos_delay_milliseconds(1500);
 
 #else
-    os_printf("[SYS] APP_PAYLOAD_AUDIT_V1 actual_BIN raw_hex channel_counts nozzle_routes no_motion_no_ink\r\n");
+    os_printf("[SYS] APP_PAYLOAD_AUDIT_V2 export_limit=%u raw_hex channel_counts nozzle_routes no_motion_no_ink\r\n",
+              (unsigned)PRINTER_APP_AUDIT_EXPORT_LIMIT_BYTES);
     os_printf("[AUDIT] receive-only; HC32 link test, motor and ink diagnostics disabled\r\n");
 #endif
 

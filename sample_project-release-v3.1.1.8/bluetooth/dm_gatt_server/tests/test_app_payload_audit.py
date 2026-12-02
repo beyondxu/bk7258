@@ -70,6 +70,18 @@ with tempfile.TemporaryDirectory() as tmp:
         try:extract_last_bin(bad)
         except ValueError:pass
         else:raise AssertionError('accepted corrupt/incomplete raw export')
+    # The capture build must round-trip a native page above the observed
+    # 422 KiB-class photo size, with no silent loss at the legacy limit.
+    raw = blob(points)
+    assert 422115 < len(raw) <= 768 * 1024
+    (p/'input.bin').write_bytes(raw)
+    subprocess.run(['cc','-std=c99','-O1','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',
+                    '-DPRINTER_APP_AUDIT_EXPORT_LIMIT_BYTES=786432U','-I'+str(D),str(p/'test.c'),
+                    str(D/'printer_page.c'),str(D/'printer_mapper.c'),'-o',str(p/'test')],check=True)
+    out=subprocess.check_output([str(p/'test'),str(p/'input.bin'),'0','0'],
+                                env={**os.environ,'ASAN_OPTIONS':'detect_leaks=0'},text=True)
+    assert 'complete=1' in out and '[APP_DECODE_END] code=0' in out
+    assert extract_last_bin(out)==raw
 print('PASS: exact APP raw BIN recovery, real decoder color counts and D/S mapping, absent yellow, blank page, corrupt input, allocation cleanup and bad UART export rejection')
 
 worker=(D/'hw_printer_stub.c').read_text();a=worker.index('static void printer_worker_thread');audit=worker.index('#if PRINTER_APP_PAYLOAD_AUDIT',a);normal=worker.index('#if PRINTER_FULL_PAGE',audit)

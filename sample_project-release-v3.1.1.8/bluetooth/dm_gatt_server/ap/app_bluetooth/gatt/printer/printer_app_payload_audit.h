@@ -3,6 +3,9 @@
 #define PRINTER_APP_PAYLOAD_AUDIT_H
 #include "printer_page.h"
 #include "printer_audit_utils.h"
+#ifndef PRINTER_APP_AUDIT_EXPORT_LIMIT_BYTES
+#define PRINTER_APP_AUDIT_EXPORT_LIMIT_BYTES 131072U
+#endif
 #if PRINTER_FIXED_S1_COMPARE
 #define APP_AUDIT_SECTION_INDEX 0U
 #define APP_AUDIT_SECTION_NAME "S1"
@@ -13,7 +16,7 @@
 #include <stdio.h>
 static int printer_run_app_payload_audit(const uint8_t *bin, uint32_t length) {
     if (!bin || !length) return -1;
-    const uint32_t limit = 131072U;
+    const uint32_t limit = PRINTER_APP_AUDIT_EXPORT_LIMIT_BYTES;
     uint32_t exported = length < limit ? length : limit;
     uint32_t raw_crc = printer_crc32(bin, length);
     os_printf("[APP_BIN_BEGIN] bytes=%lu exported=%lu crc32=%08lX complete=%u\r\n",
