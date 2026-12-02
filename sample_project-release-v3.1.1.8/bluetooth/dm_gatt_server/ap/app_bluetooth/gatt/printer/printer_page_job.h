@@ -19,6 +19,12 @@
 #ifndef PRINTER_PAGE_BAND_ROWS
 #define PRINTER_PAGE_BAND_ROWS 192U
 #endif
+#ifndef PRINTER_PAGE_DENSITY_TRIAL
+#define PRINTER_PAGE_DENSITY_TRIAL 0
+#endif
+#if PRINTER_PAGE_DENSITY_TRIAL && (!PRINTER_PAGE_INTERLACE || !PRINTER_PAGE_BIDIRECTIONAL || !PRINTER_BUFFERED_LINE)
+#error Density comparison requires the buffered interlaced page path
+#endif
 #if PRINTER_PAGE_BAND_ROWS < 1 || PRINTER_PAGE_BAND_ROWS > 192
 #error Page band rows must be between1 and192
 #endif
@@ -158,7 +164,12 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     os_printf("[PAGE_BAND_PLAN] rows=%u bands=%lu base_feed_192=%u cumulative_fractional_feed no_duplicate_pixels\r\n",
               (unsigned)PRINTER_PAGE_BAND_ROWS, (unsigned long)bands, (unsigned)PRINTER_PAGE_FEED_STEPS);
 #if PRINTER_PAGE_INTERLACE
-    os_printf("[PAGE_INTERLACE] v3 mask=coordinate_hash balance=S1_S4 window=192 blocks=8 exact_once leading_edge_adaptive\r\n");
+    os_printf("[PAGE_INTERLACE] v3 mask=coordinate_hash balance=S1_S4 window=192 blocks=8 exact_once_base leading_edge_adaptive\r\n");
+#endif
+#if PRINTER_PAGE_DENSITY_TRIAL
+    uint32_t density_total[3] = {0};
+    unsigned density_scans = 0;
+    os_printf("[PAGE_DENSITY_BEGIN] interior_3x3 fraction=1/4 same_nozzle same_direction no_feed_between_passes\r\n");
 #endif
     os_printf("[PAGE_PLAN] source=1180x1476 output=%lux%lu swaths=%lu columns=1180 max_delay=%lu pitch=%lu y_pitch=4233 direction=%ld feed_steps=%u transform=%u color_mode=%u CANDIDATE_FEED aspect_fit\r\n",
               (unsigned long)page.width, (unsigned long)page.height, (unsigned long)bands,
@@ -201,6 +212,9 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     for (uint32_t strip = 0; strip < bands; ++strip) {
         if (PRINTER_PAGE_ONLY_SWATH >= 0 && strip != (uint32_t)PRINTER_PAGE_ONLY_SWATH) continue;
         uint32_t dots[3];
+#if PRINTER_PAGE_DENSITY_TRIAL
+        const uint8_t primary_direction = scan_direction;
+#endif
 #if PRINTER_PAGE_INTERLACE
         result = printer_page_render_interlaced_band(&page, strip * PRINTER_PAGE_BAND_ROWS,
                      PRINTER_PAGE_BAND_ROWS,
@@ -264,6 +278,30 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
             if(pass_dots)printer_prespray_note_ink();
 #endif
         }
+#if PRINTER_PAGE_DENSITY_TRIAL
+        if (dots[0] || dots[1] || dots[2]) {
+            uint32_t extra[3];
+            result = printer_page_render_density_band(&page, strip * PRINTER_PAGE_BAND_ROWS,
+                     PRINTER_PAGE_BAND_ROWS, !primary_direction, columns, PRINTER_PAGE_COLUMNS * 100U,
+                     scratch, page.width * 72U, extra, printer_map_yield_cpu);
+            if (result) goto done;
+            if (extra[0] || extra[1] || extra[2]) {
+                os_printf("[PAGE_DENSITY_PASS] swath=%lu dots_CMY=%lu,%lu,%lu direction=%s\r\n",
+                          (unsigned long)(strip + 1U), (unsigned long)extra[0], (unsigned long)extra[1],
+                          (unsigned long)extra[2], primary_direction ? "RIGHT" : "LEFT");
+                result = printer_execute_bidirectional_line(NULL, scan_direction);
+                if (result) goto done;
+                result = printer_execute_bidirectional_line(columns, primary_direction);
+                if (result) goto done;
+                scan_direction = s_bidi_right ? 0U : 1U;
+#if PRINTER_PRESPRAY
+                printer_prespray_note_ink();
+#endif
+                ++density_scans;
+                for (unsigned ch = 0; ch < 3U; ++ch) density_total[ch] += extra[ch];
+            }
+        }
+#endif
         if (PRINTER_PAGE_ONLY_SWATH < 0 && strip + 1U < bands) {
             uint32_t sent = 0;
             failure_locked = true;
@@ -290,6 +328,11 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     if (result) goto done;
 #endif
     failure_locked = false;
+#if PRINTER_PAGE_DENSITY_TRIAL
+    os_printf("[PAGE_DENSITY_DONE] extra_scans=%u extra_CMY=%lu,%lu,%lu ink_unverified\r\n",
+              density_scans, (unsigned long)density_total[0], (unsigned long)density_total[1],
+              (unsigned long)density_total[2]);
+#endif
 #if PRINTER_PAGE_REPEAT_SAME_POWER
     os_printf("[PAGE_REPEAT_DONE] copies=2 feeds=1 head_sessions=1 ink_unverified\r\n");
 #else

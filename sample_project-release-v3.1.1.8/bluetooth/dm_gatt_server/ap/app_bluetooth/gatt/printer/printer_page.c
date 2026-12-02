@@ -81,7 +81,18 @@ done:
     if (result) printer_page_release(page, release);
     return result;
 }
+static int density_dot(const printer_page_t *page, const uint8_t *plane, uint32_t x, uint32_t y) {
+    if (((x + 3U * y) & 3U) || x == 0U || x >= page->width - 1U || y == 0U || y >= page->height - 1U)
+        return 0;
+    for (uint32_t px = x - 1U; px <= x + 1U; ++px) {
+        const uint8_t *column = plane + px * page->stride;
+        if (!bit(column, y - 1U) || !bit(column, y) || !bit(column, y + 1U)) return 0;
+    }
+    return 1;
+}
+
 static int render_band(const printer_page_t *page, uint32_t first_row, uint32_t rows, unsigned reverse, unsigned interlace,
+                        unsigned density_only,
                         uint8_t *columns, uint32_t column_bytes,
                         uint8_t *scratch, uint32_t scratch_bytes,
                         uint32_t dots[3], void (*yield_cpu)(void)) {
@@ -128,6 +139,7 @@ static int render_band(const printer_page_t *page, uint32_t first_row, uint32_t 
                     const uint32_t i = (uint32_t)__builtin_clz(pixels) - 24U - bit_offset;
                     pixels &= ~(0x80U >> (bit_offset + i));
                     if (interlace && (row + i) / rows != printer_interlace_block(x, y + i, &choices[i])) continue;
+                    if (density_only && !density_dot(page, plane, x, y + i)) continue;
                     const printer_map_route_t route = routes[i];
                     columns[(base_x + route.delay_columns) * 100U + route.slot] |= (uint8_t)route.mask;
                     ++dots[ch];
@@ -145,13 +157,13 @@ int printer_page_render_band(const printer_page_t *page, uint32_t first_row, uin
                         uint8_t *columns, uint32_t column_bytes,
                         uint8_t *scratch, uint32_t scratch_bytes,
                         uint32_t dots[3], void (*yield_cpu)(void)) {
-    return render_band(page,first_row,rows,0U,0U,columns,column_bytes,scratch,scratch_bytes,dots,yield_cpu);
+    return render_band(page,first_row,rows,0U,0U,0U,columns,column_bytes,scratch,scratch_bytes,dots,yield_cpu);
 }
 int printer_page_render_band_reverse(const printer_page_t *page, uint32_t first_row, uint32_t rows,
                         uint8_t *columns, uint32_t column_bytes,
                         uint8_t *scratch, uint32_t scratch_bytes,
                         uint32_t dots[3], void (*yield_cpu)(void)) {
-    return render_band(page,first_row,rows,1U,0U,columns,column_bytes,scratch,scratch_bytes,dots,yield_cpu);
+    return render_band(page,first_row,rows,1U,0U,0U,columns,column_bytes,scratch,scratch_bytes,dots,yield_cpu);
 }
 
 int printer_page_render_interlaced_band(const printer_page_t *page, uint32_t first_row, uint32_t rows,
@@ -159,7 +171,15 @@ int printer_page_render_interlaced_band(const printer_page_t *page, uint32_t fir
                         uint8_t *scratch, uint32_t scratch_bytes,
                         uint32_t dots[3], void (*yield_cpu)(void)) {
     if (reverse > 1U) return -1;
-    return render_band(page,first_row,rows,reverse,1U,columns,column_bytes,scratch,scratch_bytes,dots,yield_cpu);
+    return render_band(page,first_row,rows,reverse,1U,0U,columns,column_bytes,scratch,scratch_bytes,dots,yield_cpu);
+}
+
+int printer_page_render_density_band(const printer_page_t *page, uint32_t first_row, uint32_t rows,
+                        unsigned reverse, uint8_t *columns, uint32_t column_bytes,
+                        uint8_t *scratch, uint32_t scratch_bytes,
+                        uint32_t dots[3], void (*yield_cpu)(void)) {
+    if (reverse > 1U) return -1;
+    return render_band(page,first_row,rows,reverse,1U,1U,columns,column_bytes,scratch,scratch_bytes,dots,yield_cpu);
 }
 
 int printer_page_render(const printer_page_t *page, uint32_t swath,
