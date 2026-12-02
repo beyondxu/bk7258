@@ -21,9 +21,58 @@ void printer_page_release(printer_page_t *page, void (*release)(void *)) {
     if (page->planes) release(page->planes);
     memset(page, 0, sizeof(*page));
 }
-int printer_page_prepare(const uint8_t *bin, uint32_t length,
-                         const printer_map_config_t *cfg, printer_page_t *page,
-                         void *(*allocate)(size_t), void (*release)(void *), void (*yield_cpu)(void)) {
+/* Integrate each binary source pixel over the output column(s) it overlaps.
+ * Widths are in units of 1/page->width source pixels. The running remainder
+ * quantizes coverage while keeping each row within one dot of its area total.
+ */
+static void resize_x_area(printer_page_t *page, const uint8_t *source,
+                          const uint16_t *ymap, uint16_t *remainder, void (*yield_cpu)(void)) {
+    const uint32_t source_width = PRINTER_PAGE_SOURCE_WIDTH;
+    for (uint32_t ch = 0; ch < 3; ++ch) {
+        /* Share phases across CMY to keep identical source planes aligned.
+         * Vary the phase per row to avoid lining up quantization vertically. */
+        uint32_t phase = 0xA341316CU;
+        for (uint32_t y = 0; y < PRINTER_PAGE_SOURCE_HEIGHT; ++y) {
+            phase ^= phase << 13;
+            phase ^= phase >> 17;
+            phase ^= phase << 5;
+            remainder[y] = (uint16_t)(phase % source_width);
+        }
+        uint32_t space = source_width;
+        const uint8_t *src = source + ch * SRC_PLANE;
+        uint8_t *dst = page->planes + ch * page->width * page->stride;
+        for (uint32_t x = 0; x < source_width; ++x, src += SRC_STRIDE) {
+            if (space > page->width) {
+                for (uint32_t y = 0; y < PRINTER_PAGE_SOURCE_HEIGHT; ++y) {
+                    unsigned ink = bit(src, y);
+                    page->source_dots[ch] += ink;
+                    remainder[y] += ink * page->width;
+                }
+                space -= page->width;
+            } else {
+                uint32_t overhang = page->width - space;
+                for (uint32_t y = 0; y < PRINTER_PAGE_SOURCE_HEIGHT; ++y) {
+                    unsigned ink = bit(src, y);
+                    page->source_dots[ch] += ink;
+                    uint32_t coverage = remainder[y] + ink * space;
+                    if (coverage >= source_width) {
+                        dst[ymap[y] / 8U] |= (uint8_t)(0x80U >> (ymap[y] % 8U));
+                        coverage -= source_width;
+                    }
+                    remainder[y] = (uint16_t)(coverage + ink * overhang);
+                }
+                dst += page->stride;
+                space = source_width - overhang;
+            }
+            if (yield_cpu && (x & 31U) == 0U) yield_cpu();
+        }
+    }
+}
+
+static int prepare_page(const uint8_t *bin, uint32_t length,
+                        const printer_map_config_t *cfg, printer_page_t *page,
+                        void *(*allocate)(size_t), void (*release)(void *),
+                        void (*yield_cpu)(void), unsigned area_x) {
     if (!page || !allocate || !release) return -1;
     memset(page, 0, sizeof(*page));
     printer_map_route_t route;
@@ -54,23 +103,26 @@ int printer_page_prepare(const uint8_t *bin, uint32_t length,
     page->width = width; page->height = height; page->stride = (height + 7U) / 8U;
     page->swaths = (height + 191U) / 192U; page->max_delay = max_delay; page->cfg = *cfg;
     page->planes = allocate((size_t)width * page->stride * 3U);
-    ymap = allocate(PRINTER_PAGE_SOURCE_HEIGHT * sizeof(*ymap));
+    const unsigned resize_area = area_x && width < PRINTER_PAGE_SOURCE_WIDTH;
+    ymap = allocate((1U + resize_area) * PRINTER_PAGE_SOURCE_HEIGHT * sizeof(*ymap));
     if (!page->planes || !ymap) { result = -2; goto done; }
     memset(page->planes, 0, (size_t)width * page->stride * 3U);
     for (uint32_t y = 0; y < PRINTER_PAGE_SOURCE_HEIGHT; ++y)
         ymap[y] = (uint16_t)((uint64_t)y * height / PRINTER_PAGE_SOURCE_HEIGHT);
-    /* Forward area union preserves isolated source pixels/lines when reducing.
-     * It can darken an already-halftoned photograph; density is not calibrated.
-     */
-    for (uint32_t ch = 0; ch < 3; ++ch) for (uint32_t x = 0; x < PRINTER_PAGE_SOURCE_WIDTH; ++x) {
-        uint32_t dx = x * width / PRINTER_PAGE_SOURCE_WIDTH;
-        const uint8_t *source = load.source + ch * SRC_PLANE + x * SRC_STRIDE;
-        uint8_t *target = page->planes + ch * width * page->stride + dx * page->stride;
-        for (uint32_t y = 0; y < PRINTER_PAGE_SOURCE_HEIGHT; ++y) if (bit(source, y)) {
-            ++page->source_dots[ch];
-            target[ymap[y] / 8U] |= (uint8_t)(0x80U >> (ymap[y] % 8U));
+    if (resize_area) {
+        resize_x_area(page, load.source, ymap, ymap + PRINTER_PAGE_SOURCE_HEIGHT, yield_cpu);
+    } else {
+        /* Legacy union keeps isolated dots in diagnostic patterns. */
+        for (uint32_t ch = 0; ch < 3; ++ch) for (uint32_t x = 0; x < PRINTER_PAGE_SOURCE_WIDTH; ++x) {
+            uint32_t dx = x * width / PRINTER_PAGE_SOURCE_WIDTH;
+            const uint8_t *source = load.source + ch * SRC_PLANE + x * SRC_STRIDE;
+            uint8_t *target = page->planes + ch * width * page->stride + dx * page->stride;
+            for (uint32_t y = 0; y < PRINTER_PAGE_SOURCE_HEIGHT; ++y) if (bit(source, y)) {
+                ++page->source_dots[ch];
+                target[ymap[y] / 8U] |= (uint8_t)(0x80U >> (ymap[y] % 8U));
+            }
+            if (yield_cpu && (x & 31U) == 0U) yield_cpu();
         }
-        if (yield_cpu && (x & 31U) == 0U) yield_cpu();
     }
     for (uint32_t ch = 0; ch < 3; ++ch) for (uint32_t x = 0; x < width; ++x)
         for (uint32_t y = 0; y < height; ++y)
@@ -81,6 +133,18 @@ done:
     if (result) printer_page_release(page, release);
     return result;
 }
+int printer_page_prepare(const uint8_t *bin, uint32_t length,
+                         const printer_map_config_t *cfg, printer_page_t *page,
+                         void *(*allocate)(size_t), void (*release)(void *), void (*yield_cpu)(void)) {
+    return prepare_page(bin, length, cfg, page, allocate, release, yield_cpu, 0);
+}
+
+int printer_page_prepare_area(const uint8_t *bin, uint32_t length,
+                              const printer_map_config_t *cfg, printer_page_t *page,
+                              void *(*allocate)(size_t), void (*release)(void *), void (*yield_cpu)(void)) {
+    return prepare_page(bin, length, cfg, page, allocate, release, yield_cpu, 1);
+}
+
 static int render_band(const printer_page_t *page, uint32_t first_row, uint32_t rows, unsigned reverse, unsigned interlace,
                         uint8_t *columns, uint32_t column_bytes,
                         uint8_t *scratch, uint32_t scratch_bytes,

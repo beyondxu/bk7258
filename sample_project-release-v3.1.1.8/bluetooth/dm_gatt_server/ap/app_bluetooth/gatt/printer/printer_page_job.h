@@ -1,3 +1,6 @@
+#ifndef PRINTER_PAGE_AREA_RESIZE
+#define PRINTER_PAGE_AREA_RESIZE 0
+#endif
 #ifndef PRINTER_PRESPRAY
 #define PRINTER_PRESPRAY 0
 #endif
@@ -119,8 +122,15 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     cfg.first_nozzle = PRINTER_MAP_FIRST_NOZZLE;
     cfg.reverse_y = PRINTER_MAP_REVERSE_Y;
     printer_page_t page;
+#if PRINTER_PAGE_AREA_RESIZE && !PRINTER_APP_YELLOW_ONLY && !PRINTER_BLACK_PREFIX && PRINTER_PAGE_ONLY_SWATH < 0
+    int result = printer_page_prepare_area(bin, length, &cfg, &page,
+                         printer_map_psram_alloc, printer_map_psram_free, printer_map_yield_cpu);
+    const char *resample_x = page.width < PRINTER_PAGE_SOURCE_WIDTH ? "area_coverage_v1" : "identity";
+#else
     int result = printer_page_prepare(bin, length, &cfg, &page,
                          printer_map_psram_alloc, printer_map_psram_free, printer_map_yield_cpu);
+    const char *resample_x = page.width < PRINTER_PAGE_SOURCE_WIDTH ? "legacy_or" : "identity";
+#endif
     if (result) {
         os_printf("[PAGE_REJECT] code=%d no_motion\r\n", result);
         return result;
@@ -167,6 +177,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     os_printf("[PAGE_SIZE] canvas_width_um=%lu canvas_height_um=%lu APP_white_margins_preserved measured_calibration_required\r\n",
               (unsigned long)(((uint64_t)page.width*cfg.x_pitch_centi_um+50U)/100U),
               (unsigned long)(((uint64_t)page.height*PRINTER_PAGE_Y_PITCH+50U)/100U));
+    os_printf("[PAGE_RESAMPLE] x=%s y=legacy\r\n", resample_x);
     os_printf("[PAGE_DOTS] source_CMY=%lu,%lu,%lu resized_CMY=%lu,%lu,%lu\r\n",
               (unsigned long)page.source_dots[0], (unsigned long)page.source_dots[1], (unsigned long)page.source_dots[2],
               (unsigned long)page.output_dots[0], (unsigned long)page.output_dots[1], (unsigned long)page.output_dots[2]);

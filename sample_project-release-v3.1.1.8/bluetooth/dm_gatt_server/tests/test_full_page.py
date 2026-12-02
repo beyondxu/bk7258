@@ -41,6 +41,23 @@ class FullPage(unittest.TestCase):
    self.assertEqual(totals,list(p.output_dots))
    self.assertLess(abs(p.width*.03/(p.height*.04233)-1180/1476),.001)
   finally:self.renderer.close(p)
+ def test_area_resize_preserves_row_coverage_and_equal_planes(self):
+  # Repeated halftone, full ink, an isolated edge dot and a blank row.
+  rows={0:set(range(0,1180,2)),1:set(range(1180)),1475:{1179}}
+  points={(ch,x,y) for ch in range(3) for y,xs in rows.items() for x in xs}
+  code,p=self.renderer.prepare(blob(points),Config(4388,-1,0,0),area_x=True)
+  self.assertEqual(code,0)
+  try:
+   self.assertEqual((p.width,p.height),(1139,1477))
+   self.assertEqual(list(p.source_dots),[1771]*3)
+   for y,xs in (rows | {2:set()}).items():
+    dy=y*p.height//1476
+    planes=[[get_bit(p,ch,x,dy) for x in range(p.width)] for ch in range(3)]
+    self.assertEqual(planes[0],planes[1])
+    self.assertEqual(planes[1],planes[2])
+    self.assertLess(abs(sum(planes[0])-len(xs)*p.width/1180),1)
+   self.assertFalse(any(get_bit(p,0,x,1476) for x in range(p.width)))
+  finally:self.renderer.close(p)
  def test_malformed_padding_and_allocation_reject_before_page_exists(self):
   for bad in [blob(set())[:-1],blob(set(),b'bad'),blob({(0,0,1476)}),b'']:
    code,p=self.renderer.prepare(bad);self.assertNotEqual(code,0);self.assertFalse(p.planes)

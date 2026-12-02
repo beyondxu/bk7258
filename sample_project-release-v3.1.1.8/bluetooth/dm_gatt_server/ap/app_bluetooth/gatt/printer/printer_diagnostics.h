@@ -126,6 +126,9 @@
 #ifndef PRINTER_PAGE_BAND_ROWS
 #define PRINTER_PAGE_BAND_ROWS 24U
 #endif
+#ifndef PRINTER_PAGE_AREA_RESIZE
+#define PRINTER_PAGE_AREA_RESIZE 1 /* normal-page horizontal coverage test */
+#endif
 /* Normal pages distribute dots among the eligible S sections. */
 #ifndef PRINTER_PAGE_INTERLACE
 #define PRINTER_PAGE_INTERLACE (PRINTER_PAGE_BAND_ROWS == 24U && PRINTER_MAP_REVERSE_Y == 0 && PRINTER_PAGE_COLOR_MODE == 1)

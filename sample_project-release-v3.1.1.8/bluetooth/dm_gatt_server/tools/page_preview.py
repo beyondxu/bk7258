@@ -13,14 +13,16 @@ class Renderer:
   subprocess.run(['cc','-std=c99','-O2','-Wall','-Wextra','-Werror','-fPIC','-shared',str(SRC/'printer_mapper.c'),str(SRC/'printer_page.c'),'-o',str(so)],check=True)
   self.lib=C.CDLL(str(so));p=C.POINTER(C.c_uint8)
   self.lib.printer_page_prepare.argtypes=[p,C.c_uint32,C.POINTER(Config),C.POINTER(Page),ALLOC,FREE,YIELD]
+  self.lib.printer_page_prepare_area.argtypes=self.lib.printer_page_prepare.argtypes
   self.lib.printer_page_release.argtypes=[C.POINTER(Page),FREE]
   self.lib.printer_page_render.argtypes=[C.POINTER(Page),C.c_uint32,p,C.c_uint32,p,C.c_uint32,C.POINTER(C.c_uint32),YIELD]
   self.lib.printer_page_transform.argtypes=[C.POINTER(Page),C.c_uint32,YIELD]
   self.lib.printer_page_color_columns.argtypes=[p,p,C.c_uint32,C.c_uint32]
   libc=C.CDLL(None);self.allocate=ALLOC(('malloc',libc));self.release=FREE(('free',libc));self.yield_cpu=YIELD(0)
- def prepare(self,blob,cfg=None):
+ def prepare(self,blob,cfg=None,*,area_x=False):
   cfg=cfg or Config(3000,-1,0,0);page=Page();data=(C.c_uint8*len(blob)).from_buffer_copy(blob)
-  code=self.lib.printer_page_prepare(data,len(blob),C.byref(cfg),C.byref(page),self.allocate,self.release,self.yield_cpu)
+  prepare=self.lib.printer_page_prepare_area if area_x else self.lib.printer_page_prepare
+  code=prepare(data,len(blob),C.byref(cfg),C.byref(page),self.allocate,self.release,self.yield_cpu)
   return code,page
  def close(self,page):self.lib.printer_page_release(C.byref(page),self.release)
  def render(self,page,strip):
