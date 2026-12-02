@@ -31,14 +31,15 @@ static int printer_run_nozzle_check(const uint8_t *bin, uint32_t length) {
         planned_crc[ch][group] = printer_crc32(columns, PRINTER_NC_BYTES);
         printer_map_yield_cpu();
     }
-    os_printf("[NOZZLE_CHECK_BEGIN] APP_image_is_trigger_only colors=CMY nozzles_each=200 groups_each=4 scans=12 dots_each_nozzle=16 max_bits_per_column=1 no_feed_within_color\r\n");
+    os_printf("[NOZZLE_CHECK_BEGIN] APP_image_is_trigger_only color_order=YMC nozzles_each=200 groups_each=4 scans=12 dots_each_nozzle=16 max_bits_per_column=1 no_feed_within_color\r\n");
     unsigned scans = 0, feeds = 0;
 #if PRINTER_BUFFERED_LINE
     failure_locked = true;
     result = printer_startup_prepare(1U);
     if (result) goto done;
 #endif
-    for (unsigned ch = 0; ch < 3; ++ch) {
+    for (unsigned color_index = 0; color_index < 3U; ++color_index) {
+        const unsigned ch = 2U - color_index;
         for (unsigned group = 0; group < PRINTER_NC_GROUPS; ++group) {
             result = printer_nc_build(columns, PRINTER_NC_BYTES, ch, group, &cfg);
             if (result) goto done;
@@ -60,7 +61,7 @@ static int printer_run_nozzle_check(const uint8_t *bin, uint32_t length) {
             os_printf("[NOZZLE_CHECK_PASS_DONE] scan=%u/12 color=%c group=%u/4 result=0 ink_unverified\r\n",
                       scans, "CMY"[ch], group + 1U);
         }
-        if (ch < 2U) {
+        if (color_index < 2U) {
             /* Two existing calibrated strides separate a full 200-row band.
              * Each call stays within the existing <=5000 pulse feed bound. */
             for (unsigned part = 0; part < 2; ++part) {

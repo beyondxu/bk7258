@@ -26,7 +26,7 @@ static void*printer_map_psram_alloc(size_t n){if(oom&&n==118000)return NULL;void
 static void printer_map_psram_free(void*p){assert(live);--live;free(p);}
 static void printer_map_yield_cpu(void){}
 static int check_nozzle_scan(const uint8_t*p){
- assert(feeds==(scans/4)*2);unsigned ch=scans/4;unsigned bits=0;
+ assert(feeds==(scans/4)*2);unsigned ch=2U-scans/4;unsigned bits=0;
  for(unsigned x=0;x<1180;++x){unsigned active=0;for(unsigned s=0;s<100;++s){assert(!(p[x*100+s]&0xC0));for(unsigned b=0;b<6;++b)if(p[x*100+s]&(1U<<b)){assert(b/2==ch);++active;++selection[s][b];}}assert(active<=1);bits+=active;}
  assert(bits==800);++scans;
  if(scenario==1&&scans==1)return -9;
