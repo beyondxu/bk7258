@@ -47,7 +47,10 @@ static int printer_execute_bidirectional_line(const uint8_t*p,unsigned direction
  if(scenario==9)return -9;
  ++returns;return 0;
 }
-static int printer_bidirectional_feed(uint32_t n,uint8_t dir,uint32_t*sent){assert(returns==scans);return motor_page_feed(n,dir,sent);}
+static int motor_page_load_keep_power_guarded(uint32_t n,uint8_t dir,uint32_t*sent,int (*keep_running)(void)){
+ assert(returns==scans&&!keep_running&&n>500U&&n<=5000U);
+ return motor_page_feed(n,dir,sent);
+}
 static int printer_bidirectional_finish(void){assert(returns==12U&&feeds==4U);++finished;return scenario==10?-8:0;}
 static void printer_bidirectional_abort(void){++aborted;}
 #endif

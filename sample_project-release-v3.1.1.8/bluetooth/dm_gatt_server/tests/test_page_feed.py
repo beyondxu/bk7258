@@ -67,6 +67,11 @@ int main(void){uint32_t sent;assert(!motor_page_feed(3170,0,&sent));assert(sent=
  assert(motor_page_load_keep_power_guarded(5001,0,&sent,allow_17_steps)==BK_FAIL&&!sent);
  assert(motor_page_load_keep_power_guarded(3900,0,&sent,allow_17_steps)==BK_FAIL);
  assert(sent==17&&pulses==before+17&&!high&&boost&&u4_off_calls==old_u4_off);
+ before=pulses;
+ assert(motor_page_feed_fast_keep_power(3170,0,&sent)==BK_FAIL&&!sent&&pulses==before);
+ assert(motor_page_load_keep_power_guarded(3170,0,&sent,NULL)==BK_OK);
+ assert(sent==3170U&&pulses==before+3170U&&!high&&boost);
+ assert(boost_calls==calls&&inits==old_inits&&u4_off_calls==old_u4_off);
 }
 '''.replace('FUNC',func)
 with tempfile.TemporaryDirectory() as tmp:

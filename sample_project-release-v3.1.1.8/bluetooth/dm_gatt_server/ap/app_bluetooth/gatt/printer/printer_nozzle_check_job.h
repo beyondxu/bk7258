@@ -68,7 +68,10 @@ static int printer_run_nozzle_check(const uint8_t *bin, uint32_t length) {
                 failure_locked = true;
                 if (tph_mcu_set_head_power(0) != BK_OK) { result = -8; goto done; }
 #if PRINTER_BUFFERED_LINE
-                result = printer_bidirectional_feed(PRINTER_PAGE_FEED_STEPS, PRINTER_PAGE_FEED_DIRECTION, &sent);
+                /* The fast row-feed path is limited to 500 pulses. Use the
+                 * bounded long feed while retaining the carriage phase. */
+                result = motor_page_load_keep_power_guarded(PRINTER_PAGE_FEED_STEPS,
+                                                            PRINTER_PAGE_FEED_DIRECTION, &sent, NULL);
 #else
                 result = motor_page_feed(PRINTER_PAGE_FEED_STEPS, PRINTER_PAGE_FEED_DIRECTION, &sent);
 #endif
