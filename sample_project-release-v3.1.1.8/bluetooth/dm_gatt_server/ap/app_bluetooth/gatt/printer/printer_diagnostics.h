@@ -133,6 +133,9 @@
 #ifndef PRINTER_PAGE_DENSITY_TRIAL
 #define PRINTER_PAGE_DENSITY_TRIAL 1 /* separate branch for the interlaced density comparison */
 #endif
+#ifndef PRINTER_PAGE_FORWARD_TRIAL
+#define PRINTER_PAGE_FORWARD_TRIAL 1 /* isolate forward/reverse placement with the same image data */
+#endif
 #ifndef PRINTER_PAGE_ONLY_SWATH
 #define PRINTER_PAGE_ONLY_SWATH (-1) /* diagnostic covers all physical rows */
 #endif

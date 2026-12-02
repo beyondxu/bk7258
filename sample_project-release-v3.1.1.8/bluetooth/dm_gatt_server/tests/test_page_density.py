@@ -34,6 +34,9 @@ HARNESS = r"""
 
 static bool s_bidi_right, s_bidi_known = true, s_bidi_at_wiper;
 static unsigned feeds, scans, aborted, finished, mode;
+#if PRINTER_PAGE_FORWARD_TRIAL
+static unsigned returns;
+#endif
 static bool printer_link_is_ready(void) { return true; }
 static void *printer_map_psram_alloc(size_t n) { return malloc(n); }
 static void printer_map_psram_free(void *p) { free(p); }
@@ -44,7 +47,18 @@ static uint8_t *expected_scan[62];
 static unsigned expected_bits[62];
 static int printer_execute_bidirectional_line(const uint8_t *columns, uint8_t direction) {
     assert(direction == !s_bidi_right);
+#if PRINTER_PAGE_FORWARD_TRIAL
+    if (!direction) {
+        assert(!columns && feeds == scans);
+        ++returns;
+        if (mode == 3U) return -9;
+        s_bidi_right = false;
+        return 0;
+    }
+    assert(feeds == scans && returns == feeds);
+#else
     assert(feeds == scans && direction == !(feeds & 1U));
+#endif
     assert((columns != NULL) == (expected_bits[feeds] != 0U));
     if (columns) assert(memcmp(columns, expected_scan[feeds], 118000U) == 0);
     ++scans;
@@ -75,7 +89,7 @@ static void expected(const uint8_t *bin, uint32_t length) {
         uint32_t dots[3];
         expected_scan[band] = malloc(118000U);
         assert(expected_scan[band]);
-        assert(!printer_page_render_interlaced_band(&page, band * 24U, 24U, band & 1U,
+        assert(!printer_page_render_interlaced_band(&page, band * 24U, 24U, !PRINTER_PAGE_FORWARD_TRIAL && (band & 1U),
                 expected_scan[band], 118000U, scratch, page.width * 72U, dots, NULL));
         expected_bits[band] = dots[0] + dots[1] + dots[2];
     }
@@ -106,7 +120,7 @@ static void expected(const uint8_t *bin, uint32_t length) {
                 assert(alternate < eligible && alternate != (unsigned)primary);
                 if ((alternate ^ (unsigned)primary) & 1U) ++opposite_direction;
                 const unsigned band = source_band - alternate;
-                const bool reverse = (band & 1U) != 0U;
+                const bool reverse = !PRINTER_PAGE_FORWARD_TRIAL && (band & 1U);
                 printer_map_config_t route_cfg = cfg;
                 if (reverse) route_cfg.x_direction = -route_cfg.x_direction;
                 printer_map_route_t route;
@@ -138,12 +152,18 @@ int main(int argc, char **argv) {
     fclose(input);
     expected(bin, (uint32_t)size);
     const int result = printer_run_full_page(bin, (uint32_t)size);
-    if (mode) {
+    if (mode == 3U) {
+        assert(result == -9 && scans == 1U && feeds == 1U && aborted == 1U && !finished);
+        assert(printer_run_full_page(bin, (uint32_t)size) == -7);
+    } else if (mode) {
         assert(result == -9 && scans == mode && feeds == mode - 1U && aborted == 1U && !finished);
         assert(printer_run_full_page(bin, (uint32_t)size) == -7);
     } else {
         assert(result == 0 && feeds == 61U && finished == 1U && !aborted);
         assert(scans == 62U);
+#if PRINTER_PAGE_FORWARD_TRIAL
+        assert(returns == 61U);
+#endif
     }
     for (unsigned band = 0; band < 62U; ++band) {
         free(expected_scan[band]);
@@ -159,11 +179,13 @@ with tempfile.TemporaryDirectory() as tmp:
               for y in range(ch, 85)}
     points |= {(ch, 700, 1468) for ch in range(3)}
     (root / "test.bin").write_bytes(blob(points))
-    subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-O2", "-I", str(SOURCE),
-                    str(root / "test.c"), str(SOURCE / "printer_mapper.c"),
-                    str(SOURCE / "printer_page.c"), "-o", str(root / "test")], check=True)
-    for mode in range(3):
-        subprocess.run([str(root / "test"), str(root / "test.bin"), str(mode)], check=True,
-                       stdout=subprocess.DEVNULL)
+    for forward in (0, 1):
+        subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-O2",
+                        f"-DPRINTER_PAGE_FORWARD_TRIAL={forward}", "-I", str(SOURCE),
+                        str(root / "test.c"), str(SOURCE / "printer_mapper.c"),
+                        str(SOURCE / "printer_page.c"), "-o", str(root / "test")], check=True)
+        for mode in range(3 + forward):
+            subprocess.run([str(root / "test"), str(root / "test.bin"), str(mode)], check=True,
+                           stdout=subprocess.DEVNULL)
 
-print("PASS exact alternate nozzle routing, border exclusion, same scan count and feed, safe failure stops")
+print("PASS exact density routing, both direction modes, blank returns, unchanged feed, safe failure stops")

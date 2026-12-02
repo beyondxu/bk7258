@@ -22,6 +22,12 @@
 #ifndef PRINTER_PAGE_DENSITY_TRIAL
 #define PRINTER_PAGE_DENSITY_TRIAL 0
 #endif
+#ifndef PRINTER_PAGE_FORWARD_TRIAL
+#define PRINTER_PAGE_FORWARD_TRIAL 0
+#endif
+#if PRINTER_PAGE_FORWARD_TRIAL && (!PRINTER_PAGE_BIDIRECTIONAL || !PRINTER_BUFFERED_LINE)
+#error Forward comparison requires buffered page motion
+#endif
 #if PRINTER_PAGE_DENSITY_TRIAL && (!PRINTER_PAGE_INTERLACE || !PRINTER_PAGE_BIDIRECTIONAL || !PRINTER_BUFFERED_LINE)
 #error Density comparison requires the buffered interlaced page path
 #endif
@@ -180,6 +186,10 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     os_printf("[PAGE_DOTS] source_CMY=%lu,%lu,%lu resized_CMY=%lu,%lu,%lu\r\n",
               (unsigned long)page.source_dots[0], (unsigned long)page.source_dots[1], (unsigned long)page.source_dots[2],
               (unsigned long)page.output_dots[0], (unsigned long)page.output_dots[1], (unsigned long)page.output_dots[2]);
+#if PRINTER_PAGE_FORWARD_TRIAL
+    unsigned blank_returns = 0U;
+    os_printf("[PAGE_DIRECTION_TRIAL] print=RIGHT return=LEFT head_OFF_on_return\r\n");
+#endif
 #if PRINTER_APP_YELLOW_ONLY
 #if PRINTER_YELLOW_S1_REMAP
     os_printf("[APP_YELLOW_PLAN] source_Y=%lu resized_Y=%lu D_mask=30 S1_rows_remapped S3_original no_extra_fires\r\n",
@@ -210,6 +220,15 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
 #endif
     for (uint32_t strip = 0; strip < bands; ++strip) {
         if (PRINTER_PAGE_ONLY_SWATH >= 0 && strip != (uint32_t)PRINTER_PAGE_ONLY_SWATH) continue;
+#if PRINTER_PAGE_FORWARD_TRIAL
+        if (s_bidi_right) {
+            failure_locked = true;
+            result = printer_execute_bidirectional_line(NULL, 0U);
+            if (result) goto done;
+            ++blank_returns;
+        }
+        scan_direction = 1U;
+#endif
         uint32_t dots[3];
 #if PRINTER_PAGE_DENSITY_TRIAL
         uint32_t extra[3];
@@ -315,6 +334,9 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     if (result) goto done;
 #endif
     failure_locked = false;
+#if PRINTER_PAGE_FORWARD_TRIAL
+    os_printf("[PAGE_DIRECTION_DONE] blank_returns=%u ink_unverified\r\n", blank_returns);
+#endif
 #if PRINTER_PAGE_DENSITY_TRIAL
     os_printf("[PAGE_DENSITY_DONE] extra_scans=0 extra_CMY=%lu,%lu,%lu ink_unverified\r\n",
               (unsigned long)density_total[0], (unsigned long)density_total[1],
