@@ -44,11 +44,11 @@ int printer_page_render_interlaced_band(const printer_page_t *page, uint32_t fir
                         unsigned reverse, uint8_t *columns, uint32_t column_bytes,
                         uint8_t *scratch, uint32_t scratch_bytes,
                         uint32_t dots[3], void (*yield_cpu)(void));
-/* A subset of the interlaced band: one in four plane-interior pixels. */
+/* The base interlaced band plus selected interior dots from another band. */
 int printer_page_render_density_band(const printer_page_t *page, uint32_t first_row, uint32_t rows,
                         unsigned reverse, uint8_t *columns, uint32_t column_bytes,
                         uint8_t *scratch, uint32_t scratch_bytes,
-                        uint32_t dots[3], void (*yield_cpu)(void));
+                        uint32_t dots[3], uint32_t density_dots[3], void (*yield_cpu)(void));
 int printer_page_render(const printer_page_t *page, uint32_t swath,
                         uint8_t *columns, uint32_t column_bytes,
                         uint8_t *scratch, uint32_t scratch_bytes,

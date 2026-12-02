@@ -1,4 +1,4 @@
-"""Verify supplemental pixels, identical nozzle routing and feed/abort order."""
+"""Verify supplemental routing, scan count, and feed/abort order."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -13,6 +13,7 @@ HARNESS = r"""
 #include <stdlib.h>
 #include <string.h>
 #include "printer_page.h"
+#include "printer_interlace_mask.h"
 
 #define BK_OK 0
 #define PRINTER_PAGE_DENSITY_TRIAL 1
@@ -32,35 +33,30 @@ HARNESS = r"""
 #define os_printf printf
 
 static bool s_bidi_right, s_bidi_known = true, s_bidi_at_wiper;
-static unsigned feeds, scans, phase, repeats, aborted, finished, mode;
+static unsigned feeds, scans, aborted, finished, mode;
 static bool printer_link_is_ready(void) { return true; }
 static void *printer_map_psram_alloc(size_t n) { return malloc(n); }
 static void printer_map_psram_free(void *p) { free(p); }
 static void printer_map_yield_cpu(void) {}
 static int tph_mcu_set_head_power(unsigned on) { assert(!on); return 0; }
 
-static const uint8_t *expected_base[62], *expected_extra[62];
+static uint8_t *expected_scan[62];
+static unsigned expected_bits[62];
 static int printer_execute_bidirectional_line(const uint8_t *columns, uint8_t direction) {
     assert(direction == !s_bidi_right);
-    const unsigned primary_direction = !(feeds & 1U);
-    const uint8_t *expected = phase == 0 ? expected_base[feeds]
-                              : phase == 1 ? NULL : expected_extra[feeds];
-    assert(direction == (phase == 1 ? !primary_direction : primary_direction));
-    assert((columns == NULL) == (expected == NULL));
-    if (columns) assert(memcmp(columns, expected, 118000U) == 0);
+    assert(feeds == scans && direction == !(feeds & 1U));
+    assert((columns != NULL) == (expected_bits[feeds] != 0U));
+    if (columns) assert(memcmp(columns, expected_scan[feeds], 118000U) == 0);
     ++scans;
     s_bidi_right = direction;
-    if (phase == 2) ++repeats;
-    ++phase;
-    if (mode && phase == mode + 1U) return -9;
+    if (mode && scans == mode) return -9;
     return 0;
 }
 static int printer_bidirectional_feed(uint32_t steps, uint8_t direction, uint32_t *sent) {
     assert(!direction && steps == (feeds + 1U) * 3170U / 8U - feeds * 3170U / 8U);
-    assert(phase == (expected_extra[feeds] ? 3U : 1U));
+    assert(scans == feeds + 1U);
     *sent = steps;
     ++feeds;
-    phase = 0;
     return 0;
 }
 static int printer_bidirectional_finish(void) { ++finished; return 0; }
@@ -73,38 +69,58 @@ static void expected(const uint8_t *bin, uint32_t length) {
     assert(!printer_page_prepare(bin, length, &cfg, &page, malloc, free, NULL));
     assert(page.width == 1139U && page.height == 1477U);
     const unsigned plane_size = page.width * page.stride;
-    uint8_t *interior = calloc(3U, plane_size);
     uint8_t *scratch = malloc(page.width * 72U);
-    assert(interior && scratch);
+    assert(scratch);
+    for (unsigned band = 0; band < 62U; ++band) {
+        uint32_t dots[3];
+        expected_scan[band] = malloc(118000U);
+        assert(expected_scan[band]);
+        assert(!printer_page_render_interlaced_band(&page, band * 24U, 24U, band & 1U,
+                expected_scan[band], 118000U, scratch, page.width * 72U, dots, NULL));
+        expected_bits[band] = dots[0] + dots[1] + dots[2];
+    }
+    unsigned supplements = 0, opposite_direction = 0;
     for (unsigned ch = 0; ch < 3U; ++ch) {
         const uint8_t *source = page.planes + ch * plane_size;
-        uint8_t *target = interior + ch * plane_size;
-        for (unsigned y = 1; y + 1U < page.height; ++y) {
+        for (unsigned y = 24U; y + 1U < page.height; ++y) {
+            const unsigned source_band = y / 24U;
+            const unsigned eligible = source_band < 8U ? source_band + 1U : 8U;
+            const printer_interlace_choices_t choices = printer_interlace_choices(y % 24U, 24U, eligible);
             for (unsigned x = 1; x + 1U < page.width; ++x) {
                 if (x % 4U != y % 4U) continue;
                 unsigned count = 0;
                 for (unsigned i = x - 1U; i <= x + 1U; ++i)
                     for (unsigned j = y - 1U; j <= y + 1U; ++j)
                         count += (source[i * page.stride + j / 8U] >> (7U - j % 8U)) & 1U;
-                if (count == 9U) target[x * page.stride + y / 8U] |= 0x80U >> (y % 8U);
+                if (count != 9U) continue;
+                const int primary = (int)printer_interlace_block(x, y, &choices);
+                const int preferred[] = {2, -2, primary ? -1 : 1};
+                unsigned alternate = eligible;
+                for (unsigned i = 0; i < sizeof(preferred) / sizeof(preferred[0]); ++i) {
+                    const int candidate = primary + preferred[i];
+                    if (candidate >= 0 && (unsigned)candidate < eligible) {
+                        alternate = (unsigned)candidate;
+                        break;
+                    }
+                }
+                assert(alternate < eligible && alternate != (unsigned)primary);
+                if ((alternate ^ (unsigned)primary) & 1U) ++opposite_direction;
+                const unsigned band = source_band - alternate;
+                const bool reverse = (band & 1U) != 0U;
+                printer_map_config_t route_cfg = cfg;
+                if (reverse) route_cfg.x_direction = -route_cfg.x_direction;
+                printer_map_route_t route;
+                assert(!printer_map_route(ch, y - band * 24U, &route_cfg, &route));
+                const unsigned column = (reverse ? page.width - 1U - x : x) + route.delay_columns;
+                uint8_t *slot = &expected_scan[band][column * 100U + route.slot];
+                assert(!(*slot & route.mask));
+                *slot |= route.mask;
+                ++expected_bits[band];
+                ++supplements;
             }
         }
     }
-    printer_page_t selected = page;
-    selected.planes = interior;
-    for (unsigned band = 0; band < 62U; ++band) {
-        uint8_t *base = malloc(118000U), *extra = malloc(118000U);
-        uint32_t dots[3];
-        assert(base && extra);
-        assert(!printer_page_render_interlaced_band(&page, band * 24U, 24U, band & 1U,
-                base, 118000U, scratch, page.width * 72U, dots, NULL));
-        if (dots[0] || dots[1] || dots[2]) expected_base[band] = base; else free(base);
-        assert(!printer_page_render_interlaced_band(&selected, band * 24U, 24U, band & 1U,
-                extra, 118000U, scratch, page.width * 72U, dots, NULL));
-        if (dots[0] || dots[1] || dots[2]) expected_extra[band] = extra; else free(extra);
-    }
-    assert(expected_extra[0] && expected_extra[1] && !expected_extra[61]);
-    free(interior);
+    assert(opposite_direction && supplements > opposite_direction);
     free(scratch);
     printer_page_release(&page, free);
 }
@@ -123,15 +139,14 @@ int main(int argc, char **argv) {
     expected(bin, (uint32_t)size);
     const int result = printer_run_full_page(bin, (uint32_t)size);
     if (mode) {
-        assert(result == -9 && scans == mode + 1U && aborted == 1U && !feeds && !finished);
+        assert(result == -9 && scans == mode && feeds == mode - 1U && aborted == 1U && !finished);
         assert(printer_run_full_page(bin, (uint32_t)size) == -7);
     } else {
         assert(result == 0 && feeds == 61U && finished == 1U && !aborted);
-        assert(repeats >= 2U && scans == 62U + repeats * 2U);
+        assert(scans == 62U);
     }
     for (unsigned band = 0; band < 62U; ++band) {
-        free((void *)expected_base[band]);
-        free((void *)expected_extra[band]);
+        free(expected_scan[band]);
     }
     free(bin);
 }
@@ -151,4 +166,4 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run([str(root / "test"), str(root / "test.bin"), str(mode)], check=True,
                        stdout=subprocess.DEVNULL)
 
-print("PASS interior-only subset, identical nozzle bytes, two extra strokes, unchanged feed, safe failure stops")
+print("PASS exact alternate nozzle routing, border exclusion, same scan count and feed, safe failure stops")

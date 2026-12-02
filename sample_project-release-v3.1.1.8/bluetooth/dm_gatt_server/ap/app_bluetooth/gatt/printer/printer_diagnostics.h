@@ -131,7 +131,7 @@
 #define PRINTER_PAGE_INTERLACE (PRINTER_PAGE_BAND_ROWS == 24U && PRINTER_MAP_REVERSE_Y == 0 && PRINTER_PAGE_COLOR_MODE == 1)
 #endif
 #ifndef PRINTER_PAGE_DENSITY_TRIAL
-#define PRINTER_PAGE_DENSITY_TRIAL 1 /* separate branch for the interior repeat comparison */
+#define PRINTER_PAGE_DENSITY_TRIAL 1 /* separate branch for the interlaced density comparison */
 #endif
 #ifndef PRINTER_PAGE_ONLY_SWATH
 #define PRINTER_PAGE_ONLY_SWATH (-1) /* diagnostic covers all physical rows */
