@@ -308,6 +308,7 @@ static void app_printer_task_entry(void *arg) {
 
     os_printf("\r\n************************************************\r\n");
     os_printf("    BK7258 DN20 Inkjet Printer Starting...      \r\n");
+    os_printf("[BK_HC32] BK7258 controller + HC32 head driver\r\n");
     os_printf("************************************************\r\n");
 	rtos_delay_milliseconds(500);
 	

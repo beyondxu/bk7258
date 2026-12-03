@@ -82,6 +82,9 @@ bk_err_t tph_gpio_init(void);
 void tph_power_on(void);
 void tph_power_off(void);
 
+bool tph_single_bk_ready(void);
+bool tph_single_bk_failed(void);
+int tph_single_bk_probe(bool powered);
 void tph_fire_one_column(const TphTestColumn_t *col_data);
 void generate_color_bar_pattern(uint32_t col_idx, TphTestColumn_t *out_col);
 

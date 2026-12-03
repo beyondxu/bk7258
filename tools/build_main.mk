@@ -182,6 +182,9 @@ build_summary := $(package_dir)/build_summary.txt
 package: $(package_script) $(ARMINO_SOC)_cp $(ARMINO_SOC)_ap
 	@mkdir -p $(package_dir)
 	@python3 $(package_script) $(PROJECT_BUILD_DIR) $(package_json) $(build_summary)
+ifneq ($(PRINTER_FIRMWARE_NAME),)
+	@cp $(package_dir)/all-app.bin $(package_dir)/$(PRINTER_FIRMWARE_NAME)
+endif
 ifneq ($(PRINT_SUMMARY), 0)
 	@cat $(build_summary)
 endif

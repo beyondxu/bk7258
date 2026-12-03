@@ -12,8 +12,10 @@ extern uint32_t bk_misc_get_cp_reset_reason(void);
 
 
 #include <stdio.h>
+#include <string.h>
 #include "motor_sdk_driver.h"
 #include "tph_driver.h"
+#include "cli.h"
 
 #include "bk_misc.h"
 
@@ -273,118 +275,51 @@ void print_50x50mm_test_pattern(void);
 void print_real_icon_demo(void);
 void print_magenta_vs_yellow_demo(void);
 
+static beken_thread_t single_bk_worker;
+
+static void single_bk_print_worker(void *arg)
+{
+    (void)arg;
+    print_magenta_vs_yellow_demo();
+    single_bk_worker = NULL;
+    rtos_delete_thread(NULL);
+}
+
+static void single_bk_command(char *output, int length, int argc, char **argv)
+{
+    (void)output;
+    (void)length;
+    if (argc != 2) {
+        printf("Usage: single_bk scope|spit|print\r\n");
+        return;
+    }
+    if (single_bk_worker) {
+        printf("[BK_SINGLE] busy\r\n");
+        return;
+    }
+    if (!strcmp(argv[1], "scope") || !strcmp(argv[1], "spit")) {
+        int result = tph_single_bk_probe(!strcmp(argv[1], "spit"));
+        printf("[BK_SINGLE] %s result=%d\r\n", argv[1], result);
+    } else if (!strcmp(argv[1], "print")) {
+        if (rtos_create_thread(&single_bk_worker, 5, "single_bk_print",
+                               single_bk_print_worker, 4096, NULL) != BK_OK) {
+            printf("[BK_SINGLE] print worker start failed\r\n");
+        }
+    } else {
+        printf("Usage: single_bk scope|spit|print\r\n");
+    }
+}
+
 int main(void)
 {
-    //bk_init();
-// 
- //  cli_ble_cfg_init();
- //  ble_network_cfg_start();
-
-   if (bk_misc_get_ap_reset_reason() != RESET_SOURCE_FORCE_DEEPSLEEP)
-    {
-    	bk_pm_module_vote_cpu_freq(PM_DEV_ID_DEFAULT, PM_CPU_FRQ_480M);
-        bk_init();
-	    dwt_delay_init();	
-		
-	    cli_ble_cfg_init();
-        ble_network_cfg_start();
-		BK_LOGE(TAG, "XQJ PMXQJ 00  \n" );
-		
-	
-    #ifdef CONFIG_LDO3V3_ENABLE
-        BK_LOG_ON_ERR(gpio_dev_unmap(LDO3V3_CTRL_GPIO));
-        bk_gpio_disable_pull(LDO3V3_CTRL_GPIO);
-        bk_gpio_enable_output(LDO3V3_CTRL_GPIO);
-        bk_gpio_set_output_high(LDO3V3_CTRL_GPIO);
-    #endif
-	TPH_Init_LUT();
-	
-	bool need_start_record = false; 
-//while(1)
-     {
-    
-            
-            // 将标志位置为 true，稍后系统初始化完毕后触发录音
-            need_start_record = true; 
-
-            // 按键唤醒后的马达震动反馈
-      //  #if CONFIG_MOTOR
-			BK_LOGE(TAG, "XQJ PMXQJ 11  \n" );
-           // motor_open(PWM_MOTOR_CH_3);
-          // u5_paper_motor_line_feed_test();
-         //u5_paper_motor_constant_speed_test();
-         //run_dual_motor_test();
-         //  tph_test_static();
-       //  run_full_printer_demo();
-      // print_50x50mm_test_pattern();
-		 //  print_50x50mm_real_photo();
-		  // print_real_icon_demo();
-		   print_magenta_vs_yellow_demo();
-
-		   //  rtos_delay_milliseconds(5000); // 震动100ms
-        //    motor_close(PWM_MOTOR_CH_3);
-       // #endif
-    }
-
-    #if CONFIG_LED_BLINK
-        led_driver_init();
-        led_app_set(LED_ON_GREEN,LED_LAST_FOREVER);
-    #endif
-
- 
-
-    
-    #if CONFIG_APP_EVT
-        app_event_init();
-    #endif
-	
-
-    #if CONFIG_BK_NETWORK_TRANSFER
-         // 这里原来是 RTC 网络传输，后面我们要改成 HTTP/WebSocket 发送给阿里云
-            // ntwk_trans_init(); 
-	BK_LOGE(TAG, "22 main \n" );
-
-	//aliyun_mqtt_init();
-    #endif
-
-    #if CONFIG_BK_SMART_CONFIG
-        bk_sconf_init();
-    #endif
-	// ==========================================
-			// ★ 核心逻辑：如果是按键唤醒的，立即调用开始录音！
-	// ==========================================
-	if (need_start_record) {
-				BK_LOGE(TAG,"System init done. Triggering audio_engine_start_record()...\n");
-				
-		}
-
-    //Notice need to wait other services to initialize
-    #if CONFIG_BUTTON
-        bk_key_service_init();
-    #endif
-
-    #if CONFIG_BAT_MONITOR
-        extern void battery_monitor_init(void);
-        battery_monitor_init();
-    #endif
-
-    #if CONFIG_USBD_MSC
-        extern void msc_storage_init(void);
-        msc_storage_init();
-    #endif
-    }
-    else
-    {
-        bk_init();
-		BK_LOGE(TAG, "11 bk_init \n" );
-     
-    }
-
- 
-	
-     BK_LOGE(NULL, "%s, XQJ WITH_BLE \n", __func__);
-
-
-	 
+    static const struct cli_command commands[] = {
+        {"single_bk", "scope|spit|print", single_bk_command},
+    };
+    bk_init();
+    bk_pm_module_vote_cpu_freq(PM_DEV_ID_DEFAULT, PM_CPU_FRQ_480M);
+    bk_motor_gpio_config_init();
+    tph_gpio_init();
+    int result = cli_register_commands(commands, sizeof(commands) / sizeof(commands[0]));
+    printf("[BK_SINGLE] BK7258 direct GPIO, M0333N, slow profile v1, CLI=%d\r\n", result);
     return 0;
 }
