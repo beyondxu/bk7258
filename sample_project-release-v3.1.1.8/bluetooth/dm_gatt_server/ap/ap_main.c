@@ -23,10 +23,10 @@
 
 #define TAG "main_ap"
 
+#if !PRINTER_SINGLE_BK
 #define PIN_POWER_HOLD      GPIO_14   // 电源维持 (P14)
 #define PIN_POWER_KEY       GPIO_40   // 开机/多功能按键 (P40)
 
-#if !PRINTER_SINGLE_BK
 /* ★ 关键对齐 1：通信包长双方严格一致 (100 字节) ★ */
 #define SPI_PACKET_LEN      TPH_COLUMN_BYTES // 100 字节
 

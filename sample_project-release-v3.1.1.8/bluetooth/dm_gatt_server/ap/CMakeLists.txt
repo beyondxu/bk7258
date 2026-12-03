@@ -45,7 +45,3 @@ endif()
 set(priv_req  media_service multimedia bk_network_provisioning lwip_intf_v2_1)
 
 armino_component_register(SRCS "${srcs}" INCLUDE_DIRS "${incs}" PRIV_REQUIRES "${priv_req}")
-
-if("$ENV{PRINTER_SINGLE_BK}" STREQUAL "1")
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE PRINTER_SINGLE_BK=1)
-endif()

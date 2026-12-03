@@ -27,7 +27,7 @@ void printer_panel_init(void)
 #endif
 
 #if PRINTER_SINGLE_BK
-    os_printf("[PRINTER_PANEL] single-BK board GPIO14 buzzer PWM disabled\r\n");
+    os_printf("[PRINTER_PANEL] single-BK buzzer_gpio=14 pwm_unavailable\r\n");
 #else
     const pwm_init_config_t pwm = {
         .period_cycle = PRINTER_BUZZER_PERIOD,

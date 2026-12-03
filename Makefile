@@ -5,6 +5,8 @@ ifeq ($(PRINTER_SINGLE_BK),1)
 override PROJECT_DIR := $(CURDIR)/sample_project-release-v3.1.1.8/bluetooth/dm_gatt_server
 PRINTER_BUILD_SUFFIX := _single_bk
 export PRINTER_SINGLE_BK
+# The SDK GPIO defaults are built outside the printer component.
+override export EXTRA_CPPFLAGS += -DPRINTER_SINGLE_BK=1
 PRINTER_FIRMWARE_NAME := bk7258-single-bk-all-app.bin
 else ifeq ($(PRINTER_SINGLE_BK),0)
 override PROJECT_DIR := $(CURDIR)/sample_project-release-v3.1.1.8/bluetooth/dm_gatt_server
