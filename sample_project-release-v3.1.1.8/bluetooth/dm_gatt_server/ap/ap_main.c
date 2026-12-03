@@ -26,6 +26,7 @@
 #define PIN_POWER_HOLD      GPIO_14   // 电源维持 (P14)
 #define PIN_POWER_KEY       GPIO_40   // 开机/多功能按键 (P40)
 
+#if !PRINTER_SINGLE_BK
 /* ★ 关键对齐 1：通信包长双方严格一致 (100 字节) ★ */
 #define SPI_PACKET_LEN      TPH_COLUMN_BYTES // 100 字节
 
@@ -41,6 +42,7 @@ static dma_id_t spi_tx_dma_chan = DMA_ID_MAX;
 static dma_id_t spi_rx_dma_chan = DMA_ID_MAX;
 
 static beken_thread_t s_pwr_key_task = NULL;
+#endif
 static beken_thread_t s_app_main_task = NULL;
 static bool s_printer_link_ready = false;
 bool printer_link_is_ready(void) { return s_printer_link_ready; }
@@ -50,6 +52,7 @@ extern bk_err_t gpio_dev_unmap(gpio_id_t gpio_id);
 // ==========================================
 // 1. 电源与按键关机管理
 // ==========================================
+#if !PRINTER_SINGLE_BK
 void pwr_early_hold_power(void) {
     gpio_dev_unmap(PIN_POWER_HOLD);
     gpio_config_t cfg = {
@@ -286,6 +289,7 @@ bool bk_spi_master_selftest_100b(void) {
 
 void u5_paper_motor_line_feed_test(void);
 void u4_correct_while_loop_test(void) ;
+#endif
 extern void u4_carriage_motor_standalone_test(void);
 extern void test_print_solid_color_bar(uint8_t color_mask, uint32_t total_cols);
 extern void test_print_multi_lines_for_scope(uint8_t color_mask, uint32_t lines);
@@ -308,7 +312,11 @@ static void app_printer_task_entry(void *arg) {
 
     os_printf("\r\n************************************************\r\n");
     os_printf("    BK7258 DN20 Inkjet Printer Starting...      \r\n");
+#if PRINTER_SINGLE_BK
+    os_printf("[BK_SINGLE] DN20 App + local GPIO printhead; head SPI/DMA disabled\r\n");
+#else
     os_printf("[BK_HC32] BK7258 controller + HC32 head driver\r\n");
+#endif
     os_printf("************************************************\r\n");
 	rtos_delay_milliseconds(500);
 	
@@ -318,6 +326,13 @@ static void app_printer_task_entry(void *arg) {
 
 #if !PRINTER_APP_PAYLOAD_AUDIT && (!PRINTER_DATA_AUDIT || PRINTER_BOUNDED_PRINT || PRINTER_CARRIAGE_TEST)
     // 1. 初始化电机 GPIO
+#if PRINTER_SINGLE_BK
+    const int motor_status = bk_motor_gpio_config_init();
+    const int head_status = tph_mcu_comm_init();
+    bool link_ready = motor_status == BK_OK && head_status == BK_OK;
+    int retry = 0;
+    os_printf("[BK_SINGLE] init motor=%d head=%d\r\n", motor_status, head_status);
+#else
     bk_motor_gpio_config_init();
 
    // 2. ★ 核心修复：同时初始化两个握手引脚！★
@@ -340,6 +355,7 @@ static void app_printer_task_entry(void *arg) {
         rtos_delay_milliseconds(500);
     }
 	// 握手自检成功...
+#endif
     s_printer_link_ready = link_ready;
     os_printf("[PRINTER_LINK_STATE] ready=%u selftest_attempts=%d printing=%s\r\n",
               (unsigned)link_ready, retry, link_ready ? "ALLOWED" : "BLOCKED");
@@ -350,7 +366,7 @@ static void app_printer_task_entry(void *arg) {
               PRINTER_PAGE_PAD_ADVANCE_STEPS, PRINTER_CANVAS_STEP_US, PRINTER_CANVAS_COLUMN_US, PRINTER_FULL_TRAVEL_STEP_US);
 #endif
     if (!link_ready) {
-        os_printf("[SYS] Check HC32 link before printing.\r\n");
+        os_printf("[SYS] Printhead unavailable; BLE remains available.\r\n");
     }
 	   rtos_delay_milliseconds(1000);
     if (link_ready && PRINTER_CARRIAGE_TEST) standalone_carriage_blank_spi_test();
@@ -438,10 +454,12 @@ int main(void) {
     bk_init();
 
     // 步骤 2：第一时间锁死电源保持脚 GPIO_14
+#if !PRINTER_SINGLE_BK
     pwr_early_hold_power();
 
     // 步骤 3：开启按键关机监控
     pwr_key_manager_init();
+#endif
 
     // 步骤 4：主频锁定在 480MHz 保证高速图像解码能力
     bk_pm_module_vote_cpu_freq(PM_DEV_ID_DEFAULT, PM_CPU_FRQ_480M);

@@ -31,12 +31,21 @@ if (CONFIG_BT)
         app_bluetooth/gatt/printer/printer_page.c
                app_bluetooth/gatt/printer/hw_printer_stub.c
                app_bluetooth/gatt/printer/motor_sdk_driver.c
-                app_bluetooth/gatt/printer/tph_driver.c
 
 		)
+    if("$ENV{PRINTER_SINGLE_BK}" STREQUAL "1")
+        list(APPEND srcs app_bluetooth/gatt/printer/tph_single_bk.c)
+    else()
+        list(APPEND srcs app_bluetooth/gatt/printer/tph_driver.c)
+    endif()
+
 endif()
 
 
 set(priv_req  media_service multimedia bk_network_provisioning lwip_intf_v2_1)
 
 armino_component_register(SRCS "${srcs}" INCLUDE_DIRS "${incs}" PRIV_REQUIRES "${priv_req}")
+
+if("$ENV{PRINTER_SINGLE_BK}" STREQUAL "1")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE PRINTER_SINGLE_BK=1)
+endif()

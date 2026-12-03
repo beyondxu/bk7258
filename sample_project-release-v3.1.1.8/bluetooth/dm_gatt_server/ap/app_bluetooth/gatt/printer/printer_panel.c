@@ -26,6 +26,9 @@ void printer_panel_init(void)
     s_paper_ready = bk_gpio_set_config(PRINTER_OC2_PIN, &paper_config) == BK_OK;
 #endif
 
+#if PRINTER_SINGLE_BK
+    os_printf("[PRINTER_PANEL] single-BK board GPIO14 buzzer PWM disabled\r\n");
+#else
     const pwm_init_config_t pwm = {
         .period_cycle = PRINTER_BUZZER_PERIOD,
         .duty_cycle = PRINTER_BUZZER_PERIOD / 2U
@@ -38,6 +41,7 @@ void printer_panel_init(void)
 #else
     os_printf("[PRINTER_PANEL] buzzer_gpio=9 pwm_hz=2700 ready=%u pickup_oc2=disabled\r\n",
               (unsigned)s_buzzer_ready);
+#endif
 #endif
 }
 

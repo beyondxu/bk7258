@@ -1,5 +1,6 @@
 #ifndef PRINTER_CANVAS_GEOMETRY_H
 #define PRINTER_CANVAS_GEOMETRY_H
+#include "printer_board.h"
 #include "printer_service_geometry.h"
 /* Measured approximately 7480 steps / 40mm. Scale motor and column clocks together to preserve physical pitch;
  * use the configured print stroke independently of maintenance positioning.
