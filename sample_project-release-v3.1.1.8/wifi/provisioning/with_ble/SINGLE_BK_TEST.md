@@ -1,11 +1,14 @@
 # BK7258 单芯片喷墨试验
 
-在 SDK 根目录选择实际装板方案，每次切换只改 `PRINTER_SINGLE_BK`。
+在原 `bluetooth/dm_gatt_server` 工程目录选择实际装板方案，每次切换只改 `PRINTER_SINGLE_BK`。
 
 | 构建命令 | BK 烧录文件 | 启动标记 |
 | --- | --- | --- |
-| `make bk7258 PRINTER_SINGLE_BK=1` | `build/bk7258/with_ble/package/bk7258-single-bk-all-app.bin` | `[BK_SINGLE]` |
+| `make bk7258 PRINTER_SINGLE_BK=1` | `build/bk7258/dm_gatt_server/package/bk7258-single-bk-all-app.bin` | `[BK_SINGLE]` |
 | `make bk7258 PRINTER_SINGLE_BK=0` | `build/bk7258/dm_gatt_server/package/bk7258-hc32-all-app.bin` | `[BK_HC32]` |
+
+两个带型号的 BIN 都在同一个 `build/bk7258/dm_gatt_server/package`。
+构建结束时的 `printer firmware` 会显示对应 BIN 的完整路径。
 
 单芯片工程上电等串口命令。喷墨波形、地址扫描和零数据停止在
 `ap/tph_single_bk.c`，沿用原来的电源和字车驱动。
