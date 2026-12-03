@@ -80,7 +80,7 @@ bk_err_t motor_oc3_init(void){
     return BK_OK;
 }
 
-bk_err_t bk_motor_gpio_config_init(void) {
+static void motor_gpio_config_pins(void) {
     bk_gpio_driver_init();
 
     // 15V 使能脚
@@ -118,6 +118,10 @@ bk_err_t bk_motor_gpio_config_init(void) {
     SET_GPIO_LOW(PAPER_MOT_SLEEP); 
     SET_GPIO_LOW(PAPER_MOT_RES);   
 
+}
+
+bk_err_t bk_motor_gpio_config_init(void) {
+    motor_gpio_config_pins();
     bk_err_t oc3_result=motor_oc3_init();
     if(oc3_result!=BK_OK){TEST_LOGE("OC3 init failed code=%d\r\n",oc3_result);return oc3_result;}
 
@@ -333,53 +337,47 @@ test_failed:
 #define U4_SCOPE_STEPS 160U
 #define U4_SCOPE_HIGH_US 10U
 #define U4_SCOPE_LOW_US 2990U
+#define U4_SCOPE_TURN_MS 200U
 
 static void u4_scope_snapshot(const char *stage) {
-    printf("[U4_SCOPE] stage=%s nFAULT=%d OC3=%d\r\n", stage,
-           bk_gpio_get_input(TPH_MOT_nFA), bk_gpio_get_input(TPH_OC3_GPIO));
+    printf("[U4_SCOPE] stage=%s nFAULT=%d\r\n",
+           stage, bk_gpio_get_input(TPH_MOT_nFA));
 }
 
-static unsigned u4_scope_burst(unsigned direction) {
-    unsigned sent = 0;
-    unsigned fault_low_samples = 0;
+static void u4_scope_burst(unsigned cycle, unsigned direction) {
+    unsigned steps_with_fault_low = 0;
     unsigned first_fault_step = 0;
     unsigned last_fault_step = 0;
     SET_GPIO_LEVEL(TPH_MOT_DIR, direction);
-    printf("[U4_SCOPE] stage=burst_begin DIR=%u steps=%u high_us=%u low_us=%u nFAULT=%d\r\n",
-           direction, U4_SCOPE_STEPS, U4_SCOPE_HIGH_US, U4_SCOPE_LOW_US,
-           bk_gpio_get_input(TPH_MOT_nFA));
+    printf("[U4_SCOPE] stage=burst_begin cycle=%u DIR=%u steps=%u nFAULT=%d\r\n",
+           cycle, direction, U4_SCOPE_STEPS, bk_gpio_get_input(TPH_MOT_nFA));
     uint64_t started = bk_aon_rtc_get_us();
-    while (sent < U4_SCOPE_STEPS && !motor_oc3_active()) {
+    for (unsigned step = 1; step <= U4_SCOPE_STEPS; ++step) {
         SET_GPIO_HIGH(TPH_MOT_STEP);
         delay_us(U4_SCOPE_HIGH_US);
         SET_GPIO_LOW(TPH_MOT_STEP);
-        ++sent;
         int fault_after_edge = bk_gpio_get_input(TPH_MOT_nFA);
         delay_us(U4_SCOPE_LOW_US);
         int fault_at_end = bk_gpio_get_input(TPH_MOT_nFA);
         if (fault_after_edge == 0 || fault_at_end == 0) {
-            if (!first_fault_step) first_fault_step = sent;
-            last_fault_step = sent;
-            ++fault_low_samples;
+            if (!first_fault_step) first_fault_step = step;
+            last_fault_step = step;
+            ++steps_with_fault_low;
         }
     }
-    printf("[U4_SCOPE] stage=burst_end DIR=%u sent=%u elapsed_us=%lu "
-           "nFAULT_low_steps=%u first_low_step=%u last_low_step=%u nFAULT_end=%d OC3=%d\r\n",
-           direction, sent, (unsigned long)(bk_aon_rtc_get_us() - started),
-           fault_low_samples, first_fault_step, last_fault_step,
-           bk_gpio_get_input(TPH_MOT_nFA), bk_gpio_get_input(TPH_OC3_GPIO));
-    return sent;
+    printf("[U4_SCOPE] stage=burst_end cycle=%u DIR=%u sent=%u elapsed_us=%lu "
+           "nFAULT_low_steps=%u first_low_step=%u last_low_step=%u nFAULT_end=%d\r\n",
+           cycle, direction, U4_SCOPE_STEPS, (unsigned long)(bk_aon_rtc_get_us() - started),
+           steps_with_fault_low, first_fault_step, last_fault_step,
+           bk_gpio_get_input(TPH_MOT_nFA));
 }
 
 void motor_u4_scope_test(void) {
-    printf("[U4_SCOPE] v1 STEP=GPIO19 DIR=GPIO50 nFAULT=GPIO48 "
-           "SLEEP=GPIO26 RESET=GPIO21 EN=GPIO49 BOOST_EN=GPIO13 OC3=GPIO24 "
-           "nFAULT=log_only\r\n");
-    bk_err_t result = bk_motor_gpio_config_init();
-    if (result != BK_OK) {
-        printf("[U4_SCOPE] stage=gpio_init_error code=%d\r\n", result);
-        return;
-    }
+    printf("[U4_SCOPE] v2 continuous STEP=GPIO19 DIR=GPIO50 nFAULT=GPIO48 "
+           "SLEEP=GPIO26 RESET=GPIO21 EN=GPIO49 BOOST_EN=GPIO13 "
+           "nFAULT=log_only high_us=%u low_us=%u turn_ms=%u\r\n",
+           U4_SCOPE_HIGH_US, U4_SCOPE_LOW_US, U4_SCOPE_TURN_MS);
+    motor_gpio_config_pins();
     SET_GPIO_LOW(TPH_MOT_STEP);
     SET_GPIO_HIGH(TPH_MOT_MS1);
     SET_GPIO_HIGH(TPH_MOT_MS2);
@@ -390,27 +388,21 @@ void motor_u4_scope_test(void) {
     bk_motor_boost_power(1);
     rtos_delay_milliseconds(100);
     u4_scope_snapshot("boost_on");
-    if (!motor_oc3_active()) {
-        SET_GPIO_HIGH(TPH_MOT_SLEEP);
-        rtos_delay_milliseconds(20);
-        u4_scope_snapshot("sleep_released");
-        SET_GPIO_HIGH(TPH_MOT_RES);
-        rtos_delay_milliseconds(20);
-        u4_scope_snapshot("reset_released");
-        SET_GPIO_LOW(TPH_MOT_EN);
-        rtos_delay_milliseconds(20);
-        u4_scope_snapshot("outputs_enabled");
-        unsigned forward = u4_scope_burst(1);
-        if (forward == U4_SCOPE_STEPS && !motor_oc3_active()) {
-            rtos_delay_milliseconds(500);
-            (void)u4_scope_burst(0);
-        }
-    } else {
-        u4_scope_snapshot("OC3_active_no_motion");
+    SET_GPIO_HIGH(TPH_MOT_SLEEP);
+    rtos_delay_milliseconds(20);
+    u4_scope_snapshot("sleep_released");
+    SET_GPIO_HIGH(TPH_MOT_RES);
+    rtos_delay_milliseconds(20);
+    u4_scope_snapshot("reset_released");
+    SET_GPIO_LOW(TPH_MOT_EN);
+    rtos_delay_milliseconds(20);
+    u4_scope_snapshot("outputs_enabled");
+    for (unsigned cycle = 1; ; ++cycle) {
+        u4_scope_burst(cycle, 1);
+        rtos_delay_milliseconds(U4_SCOPE_TURN_MS);
+        u4_scope_burst(cycle, 0);
+        rtos_delay_milliseconds(U4_SCOPE_TURN_MS);
     }
-    bk_motor_set_state(1, 0);
-    bk_motor_boost_power(0);
-    u4_scope_snapshot("power_off");
 }
 
 static void u4_simple_delay_us(uint32_t us) {
