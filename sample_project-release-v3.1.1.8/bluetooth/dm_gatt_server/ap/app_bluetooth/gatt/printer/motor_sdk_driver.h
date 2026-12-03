@@ -85,6 +85,7 @@ bk_err_t motor_page_feed_fast_keep_power(uint32_t steps, uint8_t direction, uint
 bk_err_t motor_page_load_keep_power_guarded(uint32_t steps, uint8_t direction, uint32_t *sent, int (*keep_running)(void));
 bk_err_t motor_page_load_keep_power(uint32_t steps, uint8_t direction, uint32_t *sent);
 bk_err_t motor_page_feed_keep_power(uint32_t steps, uint8_t direction, uint32_t *sent);
+void motor_u4_scope_test(void);
 void motor_carriage_test_power_up(void);
 bk_err_t motor_carriage_test_leg(uint8_t direction, uint32_t steps, uint32_t *sent);
 

@@ -59,7 +59,7 @@ void pwr_early_hold_power(void) {
     };
     bk_gpio_set_config(PIN_POWER_HOLD, &cfg);
     GPIO_UP(PIN_POWER_HOLD);
-	 bk_motor_boost_power((PRINTER_DATA_AUDIT || PRINTER_APP_PAYLOAD_AUDIT) ? 0 : 1); /* audit never enables boost */
+	 bk_motor_boost_power((PRINTER_U4_SCOPE_TEST || PRINTER_DATA_AUDIT || PRINTER_APP_PAYLOAD_AUDIT) ? 0 : 1); /* audit never enables boost */
     os_printf("[PWR_MGR] Power Latch LOCKED (GPIO_14 = HIGH)\r\n");
 }
 
@@ -314,6 +314,12 @@ static void app_printer_task_entry(void *arg) {
 	   // ★ 直接运行安全往复测试 ★
 	 //  u4_carriage_motor_standalone_test();
 	//   return ;
+
+#if PRINTER_U4_SCOPE_TEST
+    motor_u4_scope_test();
+    rtos_delete_thread(NULL);
+    return;
+#endif
 
 #if !PRINTER_APP_PAYLOAD_AUDIT && (!PRINTER_DATA_AUDIT || PRINTER_BOUNDED_PRINT || PRINTER_CARRIAGE_TEST)
     // 1. 初始化电机 GPIO
