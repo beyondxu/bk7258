@@ -123,7 +123,7 @@ int tph_single_bk_probe(bool powered)
 {
     tph_gpio_init();
     if (!tph_single_bk_ready()) return -1;
-    printf("[BK_SINGLE] probe=%s S1=GPIO38 D1=GPIO7 CE=GPIO32 trigger=GPIO0 "
+    printf("[BK_SINGLE] probe=%s S1=GPIO38 D1=GPIO7 CE=GPIO32 trigger=S1_falling "
            "nominal_fire_us=2 nominal_post_sample_us=2 pulses=8\r\n",
            powered ? "one_nozzle" : "rails_off");
     if (powered) tph_power_on();
@@ -131,11 +131,9 @@ int tph_single_bk_probe(bool powered)
     bool ok = true;
     for (unsigned i = 0; i < 8U && ok; ++i) {
         set_address(TPH_ADDR_TABLE[0]);
-        GPIO_UP(PIN_SCOPE_TRIGGER);
         if (powered) GPIO_UP(PIN_TPH_CE);
         ok = fire_dot(PIN_TPH_S1, PIN_TPH_D1) && sample_zero();
         GPIO_DOWN(PIN_TPH_CE);
-        GPIO_DOWN(PIN_SCOPE_TRIGGER);
         rtos_delay_milliseconds(5);
     }
     if (!ok) handle_timing_failure();

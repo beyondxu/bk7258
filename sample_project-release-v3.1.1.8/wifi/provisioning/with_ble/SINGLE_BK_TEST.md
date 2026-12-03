@@ -10,11 +10,11 @@
 两个带型号的 BIN 都在同一个 `build/bk7258/dm_gatt_server/package`。
 构建结束时的 `printer firmware` 会显示对应 BIN 的完整路径。
 
-单芯片工程上电等串口命令。喷墨波形、地址扫描和零数据停止在
+单芯片工程上电广播旧版 `XZ-xxxxxx` 配网服务 `0xFF00`，并等待串口喷墨命令。喷墨波形、地址扫描和零数据停止在
 `ap/tph_single_bk.c`，沿用原来的电源和字车驱动。
 
-1. 执行 `single_bk scope`。喷头电源保持关闭，GPIO0 提供触发，GPIO38/S1
-   和 GPIO7/D1 输出 8 次波形。先在 BK 侧确认 D 上升、S 下降、D 下降、S 上升的先后。
+1. 执行 `single_bk scope`。喷头电源保持关闭，GPIO38/S1 和 GPIO7/D1 输出 8 次波形。
+   可用 S1 下降沿触发示波器。先在 BK 侧确认 D 上升、S 下降、D 下降、S 上升的先后。
 2. 将喷头停在吸墨材料上方，执行 `single_bk spit`。这会给喷头上电，定点试喷 8 次，
    然后关闭喷头电源。用探头确认喷头端的 S↓→D↓ 和 D↓→S↑ 两段宽度。
 3. 确认波形和出墨后，在老单芯片板原先试打印的起点执行 `single_bk print`。

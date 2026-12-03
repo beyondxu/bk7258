@@ -316,10 +316,19 @@ int main(void)
         {"single_bk", "scope|spit|print", single_bk_command},
     };
     bk_init();
-    bk_pm_module_vote_cpu_freq(PM_DEV_ID_DEFAULT, PM_CPU_FRQ_480M);
-    bk_motor_gpio_config_init();
-    tph_gpio_init();
-    int result = cli_register_commands(commands, sizeof(commands) / sizeof(commands[0]));
-    printf("[BK_SINGLE] BK7258 direct GPIO, M0333N, slow profile v1, CLI=%d\r\n", result);
+    printf("[BK_SINGLE] boot: BK7258 direct GPIO, M0333N, slow profile v1\r\n");
+    int clock_result = bk_pm_module_vote_cpu_freq(PM_DEV_ID_DEFAULT, PM_CPU_FRQ_480M);
+    int motor_result = bk_motor_gpio_config_init();
+    int head_result = tph_gpio_init();
+    printf("[BK_SINGLE] init cpu_480_vote=%d motor_gpio=%d head_gpio=%d\r\n",
+           clock_result, motor_result, head_result);
+    if (clock_result == BK_OK && motor_result == BK_OK && head_result == BK_OK) {
+        int result = cli_register_commands(commands, sizeof(commands) / sizeof(commands[0]));
+        printf("[BK_SINGLE] CLI=%d, commands: single_bk scope|spit|print\r\n", result);
+    }
+    int ble_cli_result = cli_ble_cfg_init();
+    printf("[BK_SINGLE] BLE starting service=0xFF00 role=wifi_provisioning CLI=%d\r\n",
+           ble_cli_result);
+    ble_network_cfg_start();
     return 0;
 }

@@ -59,7 +59,6 @@ bk_err_t tph_gpio_init(void) {
 
     safe_tph_gpio_out(PIN_VL_ENABLE);
     safe_tph_gpio_out(PIN_TPH_ENABLE);
-    safe_tph_gpio_out(PIN_SCOPE_TRIGGER);
     safe_tph_gpio_out(PIN_TPH_CE);
 
     for (int i = 0; i < 4; i++) {
@@ -78,7 +77,6 @@ bk_err_t tph_gpio_init(void) {
     GPIO_DOWN(PIN_VL_ENABLE);
     GPIO_DOWN(PIN_TPH_ENABLE);
     GPIO_DOWN(PIN_TPH_CE);
-    GPIO_DOWN(PIN_SCOPE_TRIGGER);
 
     return BK_OK;
 }
@@ -587,9 +585,7 @@ void tph_test_static(void) {
     TphTestColumn_t test_col;
 
     // 示波器触发标志
-    bk_gpio_set_output_high(PIN_SCOPE_TRIGGER);
     bk_delay_us(10);
-    bk_gpio_set_output_low(PIN_SCOPE_TRIGGER);
 	
 	TPH_LOGI(" Test 000...\r\n");
 

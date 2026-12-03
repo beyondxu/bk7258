@@ -51,7 +51,6 @@ extern "C" {
 #define PIN_TPH_TSR            GPIO_1   // 温度采样端 (P1)
 
 // 示波器调试同步触发引脚 (Scope Trigger)
-#define PIN_SCOPE_TRIGGER      GPIO_0   // 抓脉冲用的同步脚 (P0)
 
 // ==========================================
 // 2. 硬件常量与数据结构定义
