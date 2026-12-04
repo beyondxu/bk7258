@@ -187,8 +187,11 @@ static void handle_write(const struct gatts_write_evt_param *write)
     } else if (write->handle == s_handles[WRITE] || write->handle == s_handles[WRITE] + 1) {
         status = handle_control(write->value, write->len);
     }
-    if (write->need_rsp)
-        (void)ble_ok("write_response", bk_ble_gatts_send_response(s_interface, write->conn_id, write->trans_id, status, NULL));
+    if (write->need_rsp) {
+        /* Beken uses the attribute handle even for an empty write response. */
+        bk_gatt_rsp_t response = { .attr_value.handle = write->handle };
+        (void)ble_ok("write_response", bk_ble_gatts_send_response(s_interface, write->conn_id, write->trans_id, status, &response));
+    }
     if (subscribed) {
         BK_LOGE("SINGLE_BLE", "FF01_SUBSCRIBED\r\n");
         if (s_notify_mtu >= STATUS_FRAME_MTU) report_status(2, 1);
