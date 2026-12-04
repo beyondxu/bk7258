@@ -59,6 +59,7 @@ bk_err_t tph_gpio_init(void) {
 
     safe_tph_gpio_out(PIN_VL_ENABLE);
     safe_tph_gpio_out(PIN_TPH_ENABLE);
+    safe_tph_gpio_out(PIN_SCOPE_TRIGGER);
     safe_tph_gpio_out(PIN_TPH_CE);
 
     for (int i = 0; i < 4; i++) {
@@ -77,6 +78,7 @@ bk_err_t tph_gpio_init(void) {
     GPIO_DOWN(PIN_VL_ENABLE);
     GPIO_DOWN(PIN_TPH_ENABLE);
     GPIO_DOWN(PIN_TPH_CE);
+    GPIO_DOWN(PIN_SCOPE_TRIGGER);
 
     return BK_OK;
 }
@@ -585,7 +587,9 @@ void tph_test_static(void) {
     TphTestColumn_t test_col;
 
     // 示波器触发标志
+    bk_gpio_set_output_high(PIN_SCOPE_TRIGGER);
     bk_delay_us(10);
+    bk_gpio_set_output_low(PIN_SCOPE_TRIGGER);
 	
 	TPH_LOGI(" Test 000...\r\n");
 
@@ -1219,6 +1223,100 @@ void test_step1_pure_magenta_heart(void) {
 
 #define BLOCK_LOGI(...) printf("[BLOCK_TEST] " __VA_ARGS__)
 
+// ============================================================================
+// ★ 100% 原厂逐点打火算法 (锁存顺序完全保持原样) ★
+// ============================================================================
+__IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
+
+    GPIO_UP(PIN_TPH_CE);
+
+    for (uint8_t addr = 0; addr < 25; addr++) {
+		GPIO_UP(PIN_TPH_CE);
+
+        // A. 建立地址 A1-A7
+        uint8_t addr_val = TPH_ADDR_TABLE[addr];
+        for (int a = 0; a < 7; a++) {
+            if ((addr_val >> a) & 0x01) GPIO_UP(a_pins[a]);
+            else GPIO_DOWN(a_pins[a]);
+        }
+
+        // B. 依次对 S1, S2, S3, S4 逐点装载数据
+        for (uint8_t section = 0; section < 4; section++) {
+            
+            uint32_t nozzle_base = (section * 25) + addr;
+
+            uint32_t y_idx_e = 2 * nozzle_base;
+            uint32_t y_idx_o = 2 * nozzle_base + 1;
+            uint32_t m_idx_e = 2 * nozzle_base;
+            uint32_t m_idx_o = 2 * nozzle_base + 1;
+            uint32_t c_idx_e = 2 * nozzle_base;
+            uint32_t c_idx_o = 2 * nozzle_base + 1;
+
+            uint8_t c_e = (col_data->c_data[c_idx_e / 8] >> (c_idx_e % 8)) & 0x01;
+            uint8_t c_o = (col_data->c_data[c_idx_o / 8] >> (c_idx_o % 8)) & 0x01;
+            uint8_t m_e = (col_data->m_data[m_idx_e / 8] >> (m_idx_e % 8)) & 0x01;
+            uint8_t m_o = (col_data->m_data[m_idx_o / 8] >> (m_idx_o % 8)) & 0x01;
+            uint8_t y_e = (col_data->y_data[y_idx_e / 8] >> (y_idx_e % 8)) & 0x01;
+            uint8_t y_o = (col_data->y_data[y_idx_o / 8] >> (y_idx_o % 8)) & 0x01;
+
+            // 原厂锁存顺序：D1 -> D2 -> D3 -> D4 -> D5 -> D6
+            if (c_e) {
+               GPIO_UP(PIN_TPH_D1);
+			 
+               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
+               GPIO_DOWN(PIN_TPH_D1);     print_delay_us(1);
+               GPIO_UP(s_pins[section]);
+            } else GPIO_DOWN(PIN_TPH_D1);
+
+            if (c_o) {
+               GPIO_UP(PIN_TPH_D2);
+			  
+               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
+               GPIO_DOWN(PIN_TPH_D2);     print_delay_us(1);
+               GPIO_UP(s_pins[section]);
+            } else GPIO_DOWN(PIN_TPH_D2);
+
+            if (m_e) {
+               GPIO_UP(PIN_TPH_D3);
+			   
+               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
+               GPIO_DOWN(PIN_TPH_D3);     print_delay_us(1);
+               GPIO_UP(s_pins[section]);
+            } else GPIO_DOWN(PIN_TPH_D3);
+
+            if (m_o) {
+               GPIO_UP(PIN_TPH_D4);
+			  
+               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
+               GPIO_DOWN(PIN_TPH_D4);     print_delay_us(1);
+               GPIO_UP(s_pins[section]);
+            } else GPIO_DOWN(PIN_TPH_D4);
+
+            if (y_e) {
+               GPIO_UP(PIN_TPH_D5);
+			   
+               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
+               GPIO_DOWN(PIN_TPH_D5);     print_delay_us(1);
+               GPIO_UP(s_pins[section]);
+            } else GPIO_DOWN(PIN_TPH_D5);
+
+            if (y_o) {
+               GPIO_UP(PIN_TPH_D6);
+			  
+               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
+               GPIO_DOWN(PIN_TPH_D6);     print_delay_us(1);
+               GPIO_UP(s_pins[section]);
+            } else GPIO_DOWN(PIN_TPH_D6);
+			
+        }
+		GPIO_DOWN(PIN_TPH_CE);
+
+        print_delay_us(20); 
+    }
+
+    GPIO_DOWN(PIN_TPH_CE);
+}
+
 // 左品红 右黄色 纯色块点阵生成
 void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_col) {
     for (int i = 0; i < 25; i++) {
@@ -1239,14 +1337,14 @@ void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_co
 
 
 // 扫掠单行
-static bool sweep_color_blocks_line(void) {
+static void sweep_color_blocks_line(uint32_t row_idx) {
     TphTestColumn_t col_data;
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
 
     for (int step = 0; step < 200; step++) {
-        uint32_t delay = 1000 - ((1000 - 750) * step / 200);
+        uint32_t delay = 1000 - ((1000 - 300) * step / 200);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
@@ -1256,31 +1354,28 @@ static bool sweep_color_blocks_line(void) {
     for (uint32_t col = 0; col < 1180; col++) {
         generate_magenta_vs_yellow_blocks(col, &col_data);
         tph_fire_one_column(&col_data);
-        if (tph_single_bk_failed()) return false;
 
         for (int m = 0; m < 6; m++) {
             GPIO_UP(TPH_MOT_STEP);
             print_delay_us(4);
             GPIO_DOWN(TPH_MOT_STEP);
-            print_delay_us(750);
+            print_delay_us(300); 
         }
     }
 
     for (int step = 0; step < 200; step++) {
-        uint32_t delay = 750 + ((1000 - 750) * step / 200);
+        uint32_t delay = 300 + ((1000 - 300) * step / 200);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
         print_delay_us(delay);
     }
-    return true;
 }
 
 // ============================================================================
 // 【测试入口】左品红 右黄色 纯色块测试
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
-    if (!tph_single_bk_ready()) return;
     BLOCK_LOGI("==================================================\r\n");
     BLOCK_LOGI("   STARTING MAGENTA VS YELLOW COLOR BLOCK TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
@@ -1312,12 +1407,7 @@ void print_magenta_vs_yellow_demo(void) {
     for (uint32_t row = 0; row < 1; row++) {
         BLOCK_LOGI("Printing Block Pass %d/4...\r\n", row + 1);
 
-        if (!sweep_color_blocks_line()) {
-            GPIO_UP(TPH_MOT_EN); GPIO_DOWN(TPH_MOT_SLEEP);
-            GPIO_UP(PAPER_MOT_EN); GPIO_DOWN(PAPER_MOT_SLEEP);
-            tph_power_off();
-            return;
-        }
+        sweep_color_blocks_line(row);
 
         paper_advance_one_line(2920); 
 

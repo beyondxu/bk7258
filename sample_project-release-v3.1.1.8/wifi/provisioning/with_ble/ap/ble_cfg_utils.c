@@ -187,12 +187,12 @@ static void ble_gatts_notice_cb(ble_notice_t notice, void *param)
         {
             ble_write_req_t *w_req = (ble_write_req_t *)param;
 
-            BK_EXAMPLE_LOG(TAG,"BLE write conn=%d prf=%d attr=%d bytes=%d\r\n",
-                           w_req->conn_idx, w_req->prf_id, w_req->att_idx, w_req->len);
+            BK_EXAMPLE_LOG(TAG,"BLE_5_WRITE_EVENT write_cb:conn_idx:%d, prf_id:%d, att_idx:%d, len:%d, data[0]:0x%02x\r\n",
+                           w_req->conn_idx, w_req->prf_id, w_req->att_idx, w_req->len, w_req->value[0]);
 
             if(w_req->att_idx == GATTS_IDX_CHAR_NTF_DESC)
             {
-                if (w_req->len != 2) break;
+                BK_EXAMPLE_LOG(TAG,"write value: %02x %02x", w_req->value[0], w_req->value[1]);
                 if(w_req->value[0] == 0x01 && w_req->value[1] == 0x00)
                 {
                     bk_printf("cccd enable\r\n");
@@ -203,24 +203,39 @@ static void ble_gatts_notice_cb(ble_notice_t notice, void *param)
             }
             else if(w_req->att_idx == GATTS_IDX_CHAR_WR_VALUE)
             {
-                cJSON *root = cJSON_ParseWithLength((const char *)w_req->value, w_req->len);
-                const cJSON *ssid = cJSON_GetObjectItem(root, "ssid");
-                const cJSON *pwd = cJSON_GetObjectItem(root, "pwd");
-                if (!cJSON_IsString(ssid) || !cJSON_IsString(pwd) ||
-                    !ssid->valuestring || !pwd->valuestring ||
-                    strlen(ssid->valuestring) >= sizeof(g_wifi_info.ssid) ||
-                    strlen(pwd->valuestring) >= sizeof(g_wifi_info.pwd)) {
-                    BK_EXAMPLE_LOG(TAG, "invalid provisioning credentials\r\n");
-                    cJSON_Delete(root);
-                    break;
+                BK_EXAMPLE_LOG(TAG,"write value: %s\r\n", w_req->value);
+                cJSON* root = cJSON_Parse((const char *) w_req->value);
+                if(root == NULL)
+                {
+                    bk_printf("json parese failed\r\n");
+                    goto _out;
                 }
-                os_strcpy(g_wifi_info.ssid, ssid->valuestring);
-                os_strcpy(g_wifi_info.pwd, pwd->valuestring);
-                cJSON_Delete(root);
+
+                cJSON* ssid = cJSON_GetObjectItem(root, "ssid");
+                if(ssid == NULL)
+                {
+                    bk_printf("ssid find err\r\n");
+                    goto _out;
+                }
+
+                cJSON* pwd = cJSON_GetObjectItem(root, "pwd");
+                if(pwd == NULL)
+                {
+                    bk_printf("pwd find err\r\n");
+                    goto _out;
+                }
+
+                bk_printf("ssid:%s,pwd:%s\r\n", ssid->valuestring,pwd->valuestring);
+                memset(&g_wifi_info,0,sizeof(g_wifi_info));
+                memcpy(g_wifi_info.ssid, ssid->valuestring, strlen(ssid->valuestring));
+                memcpy(g_wifi_info.pwd, pwd->valuestring, strlen(pwd->valuestring));
 
                 msg.param = (uint32_t*)&g_wifi_info;
                 msg.event = BLE_ACT_WIFI_START_CONNECT;
                 bk_ble_cfg_send_msg(&msg);
+
+_out:
+                cJSON_Delete(root);
 
             }
 
@@ -331,7 +346,7 @@ static void ble_gatts_notice_cb(ble_notice_t notice, void *param)
     }
 }
 
-static int ble_demo_create_db(void)
+static void ble_demo_create_db(void)
 {
     int ret = BK_FAIL;
     struct bk_ble_db_cfg ble_db_cfg;
@@ -345,10 +360,27 @@ static int ble_demo_create_db(void)
     ble_db_cfg.uuid[1] = GATTS_SERVICE_FF00_UUID >> 8;
 
     ret = bk_ble_create_db(&ble_db_cfg);
-    if (ret != BK_ERR_BLE_SUCCESS) return ret;
+
+    if (ret != BK_ERR_BLE_SUCCESS)
+    {
+        BK_EXAMPLE_LOG(TAG,"create gatt db failed %d\n", ret);
+        return;
+    }
+
     ret = rtos_get_semaphore(&ble_cmd_sema, GATT_SYNC_CMD_TIMEOUT_MS);
-    return ret == BK_OK ? gatt_cmd_status : ret;
+
+    if (ret != BK_OK)
+    {
+        BK_EXAMPLE_LOG(TAG,"wait semaphore failed at %d, %d\n", ret, __LINE__);
+        return;
+    }
+    else
+    {
+        BK_EXAMPLE_LOG(TAG,"create gatt db 0xff00 success\n");
+    }
+
 }
+
 
 void wifi_boarding_adv_start(void)
 {
@@ -419,7 +451,6 @@ void wifi_boarding_adv_start(void)
     if(g_actv_idx == INVALID_HANDLE)
     {
         BK_EXAMPLE_LOG(TAG,"get idle actv idx failed \n");
-        ret = BK_FAIL;
         goto error;
     }
 
@@ -433,7 +464,7 @@ void wifi_boarding_adv_start(void)
 
     ret = rtos_get_semaphore(&ble_cmd_sema, GATT_SYNC_CMD_TIMEOUT_MS);
 
-    if (ret != BK_OK || gatt_cmd_status != BK_ERR_BLE_SUCCESS)
+    if (ret != BK_OK)
     {
         BK_EXAMPLE_LOG(TAG,"wait semaphore failed at %d, %d\n", ret, __LINE__);
         goto error;
@@ -454,7 +485,7 @@ void wifi_boarding_adv_start(void)
 
     ret = rtos_get_semaphore(&ble_cmd_sema, GATT_SYNC_CMD_TIMEOUT_MS);
 
-    if (ret != BK_OK || gatt_cmd_status != BK_ERR_BLE_SUCCESS)
+    if (ret != BK_OK)
     {
         BK_EXAMPLE_LOG(TAG,"wait semaphore failed at %d, %d\n", ret, __LINE__);
         goto error;
@@ -475,7 +506,7 @@ void wifi_boarding_adv_start(void)
 
     ret = rtos_get_semaphore(&ble_cmd_sema, GATT_SYNC_CMD_TIMEOUT_MS);
 
-    if (ret != BK_OK || gatt_cmd_status != BK_ERR_BLE_SUCCESS)
+    if (ret != BK_OK)
     {
         BK_EXAMPLE_LOG(TAG,"wait semaphore failed at %d, %d\n", ret, __LINE__);
         goto error;
@@ -485,13 +516,12 @@ void wifi_boarding_adv_start(void)
         BK_EXAMPLE_LOG(TAG,"start adv success\n");
     }
 
-    bk_printf("[BK_SINGLE] BLE advertising name=XZ-%02X%02X%02X service=0xFF00\r\n",
-              mac[0], mac[1], mac[2]);
+    BK_EXAMPLE_LOG(TAG,"%s success\n", __func__);
     return;
 
 error:
 
-    bk_printf("[BK_SINGLE] BLE advertising failed api=%d status=%d\r\n", ret, gatt_cmd_status);
+    BK_EXAMPLE_LOG(TAG,"%s err\n", __func__);
     return;
 }
 
@@ -591,11 +621,7 @@ static void ble_wifi_cfg_thread(beken_thread_arg_t param)
     ble_cfg_msg_t msg;
     int ret = 0;
 
-    ret = wifi_boarding_init();
-    if (ret != BK_OK) {
-        bk_printf("[BK_SINGLE] BLE init failed code=%d\r\n", ret);
-        goto exit;
-    }
+    wifi_boarding_init();
     wifi_boarding_adv_start();
 
     while (1)
@@ -620,7 +646,7 @@ static void ble_wifi_cfg_thread(beken_thread_arg_t param)
                     memcpy(sta_config.ssid, ((wifi_info_t*)msg.param)->ssid, strlen(((wifi_info_t*)msg.param)->ssid));
                     memcpy(sta_config.password, ((wifi_info_t*)msg.param)->pwd, strlen(((wifi_info_t*)msg.param)->pwd));
 
-                    BK_EXAMPLE_LOG(TAG, "BLE Wi-Fi connect requested\r\n");
+                    BK_EXAMPLE_LOG(TAG,"BLE_ACT_WIFI_START_CONNECT ssid:%s password:%s\n", sta_config.ssid, sta_config.password);
                     BK_LOG_ON_ERR(bk_wifi_sta_set_config(&sta_config));
                     BK_LOG_ON_ERR(bk_wifi_sta_start());
                     break;
@@ -684,20 +710,13 @@ int wifi_boarding_init(void)
         ret = rtos_init_semaphore(&ble_cmd_sema, 1);
         if(ret != BK_OK)
         {
-            bk_bluetooth_deinit();
-            return ret;
+            BK_EXAMPLE_LOG(TAG,"gatts init sema fial \n");
+            return BK_FAIL;
         }
     }
 
     bk_ble_set_notice_cb(ble_gatts_notice_cb);
-    ret = ble_demo_create_db();
-    if (ret != BK_ERR_BLE_SUCCESS) {
-        bk_ble_set_notice_cb(NULL);
-        bk_bluetooth_deinit();
-        rtos_deinit_semaphore(&ble_cmd_sema);
-        ble_cmd_sema = NULL;
-        return ret;
-    }
+    ble_demo_create_db();
     g_ble_inited = 1;
 
     return BK_OK;

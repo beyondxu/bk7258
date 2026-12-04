@@ -51,6 +51,7 @@ extern "C" {
 #define PIN_TPH_TSR            GPIO_1   // 温度采样端 (P1)
 
 // 示波器调试同步触发引脚 (Scope Trigger)
+#define PIN_SCOPE_TRIGGER      GPIO_0   // 抓脉冲用的同步脚 (P0)
 
 // ==========================================
 // 2. 硬件常量与数据结构定义
@@ -81,9 +82,6 @@ bk_err_t tph_gpio_init(void);
 void tph_power_on(void);
 void tph_power_off(void);
 
-bool tph_single_bk_ready(void);
-bool tph_single_bk_failed(void);
-int tph_single_bk_probe(bool powered);
 void tph_fire_one_column(const TphTestColumn_t *col_data);
 void generate_color_bar_pattern(uint32_t col_idx, TphTestColumn_t *out_col);
 
