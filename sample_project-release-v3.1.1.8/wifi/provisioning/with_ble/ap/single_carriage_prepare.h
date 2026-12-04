@@ -11,13 +11,16 @@ enum {
     SINGLE_OC3_RELEASE_LIMIT = 374,
     SINGLE_OC3_WINDOW = 128,
     SINGLE_PAD_MARGIN = 187,
+    SINGLE_BOOT_STEP_LOW_US = 500,
+    SINGLE_BOOT_TIMEOUT_US = 9000000,
+    SINGLE_MOVE_TIMEOUT_US = 7000000,
     SINGLE_PRELOAD_STEPS = 6240,
     SINGLE_BOOT_SPRAYS = 80,
     SINGLE_PAGE_VISITS = 3,
     SINGLE_PAGE_SPRAYS = 40
 };
 
-enum single_motion { SINGLE_CLEAR_PATH, SINGLE_FIND_PAD, SINGLE_LEAVE_PAD };
+enum single_motion { SINGLE_CLEAR_PATH, SINGLE_FIND_PAD, SINGLE_BOOT_FIND_PAD, SINGLE_LEAVE_PAD };
 
 static bool single_pad_active(void)
 {
@@ -35,6 +38,14 @@ static bool single_oc3_init(void)
            bk_gpio_set_config(SINGLE_OC3_PIN, &config) == BK_OK;
 }
 
+static bool single_move_stop(const char *reason, unsigned steps, bool toward_pad, uint64_t start_us)
+{
+    printf("[SINGLE_PREP] MOTION_STOP reason=%s steps=%u toward_pad=%u gpio24=%u nFAULT48=%u elapsed_us=%lu\r\n",
+           reason, steps, (unsigned)toward_pad, (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN),
+           (unsigned)bk_gpio_get_input(TPH_MOT_nFA), (unsigned long)(bk_aon_rtc_get_us() - start_us));
+    return false;
+}
+
 static bool single_move_carriage(unsigned steps, bool toward_pad, enum single_motion mode,
                                  unsigned *sent)
 {
@@ -43,24 +54,47 @@ static bool single_move_carriage(unsigned steps, bool toward_pad, enum single_mo
     else GPIO_DOWN(TPH_MOT_DIR);
     print_delay_us(20);
 
+    const bool boot_seek = mode == SINGLE_BOOT_FIND_PAD;
+    const bool seeking = boot_seek || mode == SINGLE_FIND_PAD;
+    const unsigned cruise_low_us = boot_seek ? SINGLE_BOOT_STEP_LOW_US : 300U;
+    const unsigned ramp_span_us = 1000U - cruise_low_us;
+    const uint64_t timeout_us = boot_seek ? SINGLE_BOOT_TIMEOUT_US : SINGLE_MOVE_TIMEOUT_US;
     const uint64_t start_us = bk_aon_rtc_get_us();
     const unsigned ramp = steps < 400 ? steps / 2 : 200;
     bool released = mode != SINGLE_LEAVE_PAD;
     for (unsigned i = 0; i <= steps; ++i) {
-        if (bk_gpio_get_input(TPH_MOT_nFA) == 0 || bk_aon_rtc_get_us() - start_us > 7000000U) return false;
+        if (bk_gpio_get_input(TPH_MOT_nFA) == 0) {
+            /* No further STEP pulses after a driver fault, even if it clears. */
+            print_delay_us(80);
+            const bool held = bk_gpio_get_input(TPH_MOT_nFA) == 0;
+            return single_move_stop(held ? "U4_NFAULT_HELD_LOW" : "U4_NFAULT_PULSE", i, toward_pad, start_us);
+        }
+        if (bk_aon_rtc_get_us() - start_us > timeout_us)
+            return single_move_stop("TIMEOUT", i, toward_pad, start_us);
 
-        const bool on_pad = single_pad_active();
-        if (mode == SINGLE_FIND_PAD && on_pad) return true;
-        if (released && on_pad) return false;
+        bool on_pad = single_pad_active();
+        if (seeking && on_pad) {
+            /* Verify the edge with STEP held low. */
+            print_delay_us(200);
+            on_pad = single_pad_active();
+            if (bk_gpio_get_input(TPH_MOT_nFA) == 0)
+                return single_move_stop("U4_NFAULT_DURING_OC3_CONFIRM", i, toward_pad, start_us);
+            if (on_pad) return true;
+        }
+        if (released && on_pad) return single_move_stop("UNEXPECTED_OC3_LOW", i, toward_pad, start_us);
         if (!released) {
             if (!on_pad) released = true;
-            else if (i >= SINGLE_OC3_RELEASE_LIMIT) return false;
+            else if (i >= SINGLE_OC3_RELEASE_LIMIT)
+                return single_move_stop("OC3_DID_NOT_RELEASE", i, toward_pad, start_us);
         }
-        if (i == steps) return mode != SINGLE_FIND_PAD && released;
+        if (i == steps) {
+            if (seeking) return single_move_stop("OC3_NOT_FOUND", i, toward_pad, start_us);
+            return released;
+        }
 
-        unsigned low_us = 300;
-        if (i < ramp) low_us += 700 * (ramp - i) / ramp;
-        else if (i >= steps - ramp) low_us += 700 * (i + ramp + 1 - steps) / ramp;
+        unsigned low_us = cruise_low_us;
+        if (i < ramp) low_us += ramp_span_us * (ramp - i) / ramp;
+        else if (i >= steps - ramp) low_us += ramp_span_us * (i + ramp + 1 - steps) / ramp;
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
@@ -93,11 +127,19 @@ static bool single_pad_visit(unsigned visit, unsigned rounds, unsigned min_seek,
                              unsigned *measured, const char **stage)
 {
     *stage = "seek_pad";
-    if (single_pad_active()) return false;
-    const bool found = single_move_carriage(max_seek, true, SINGLE_FIND_PAD, measured);
+    if (single_pad_active()) {
+        printf("[SINGLE_PREP] MOTION_STOP reason=OC3_LOW_AT_START visit=%u steps=0\r\n", visit);
+        return false;
+    }
+    const enum single_motion mode = visit == 0 ? SINGLE_BOOT_FIND_PAD : SINGLE_FIND_PAD;
+    const bool found = single_move_carriage(max_seek, true, mode, measured);
     printf("[SINGLE_PREP] visit=%u seek_steps=%u min=%u cap=%u gpio24=%u\r\n",
            visit, *measured, min_seek, max_seek, (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN));
-    if (!found || *measured < min_seek) return false;
+    if (!found) return false;
+    if (*measured < min_seek) {
+        printf("[SINGLE_PREP] MOTION_STOP reason=OC3_BEFORE_WINDOW steps=%u min=%u\r\n", *measured, min_seek);
+        return false;
+    }
 
     rtos_delay_milliseconds(20);
     *stage = "flash";
@@ -115,8 +157,9 @@ static bool single_pad_visit(unsigned visit, unsigned rounds, unsigned min_seek,
 static bool single_print_prepare(unsigned scan_steps, const char **stage)
 {
     unsigned full_stroke;
-    printf("[SINGLE_PREP] BOOT assume_initial_seal gpio24=%u feed=0\r\n",
-           (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN));
+    printf("[SINGLE_PREP] BOOT_V2 assume_initial_seal gpio24=%u nFAULT48=%u seek_low_us=%u feed=0\r\n",
+           (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN), (unsigned)bk_gpio_get_input(TPH_MOT_nFA),
+           (unsigned)SINGLE_BOOT_STEP_LOW_US);
     if (!single_pad_visit(0, SINGLE_BOOT_SPRAYS, scan_steps + SINGLE_SEAL_INSET + SINGLE_PAD_MARGIN,
                           SINGLE_SEEK_LIMIT, &full_stroke, stage)) return false;
     printf("[SINGLE_PREP] BOOT_DONE measured_steps=%u parked=SEAL\r\n", full_stroke);

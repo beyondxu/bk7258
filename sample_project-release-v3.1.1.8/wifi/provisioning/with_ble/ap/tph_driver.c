@@ -1432,6 +1432,8 @@ void print_magenta_vs_yellow_demo(void) {
     const char *stage = "oc3_init";
     if (!single_oc3_init()) goto stop;
     bk_motor_boost_power(1);
+    /* Match the earlier working demo's motor-rail settle with VL/VP off. */
+    rtos_delay_milliseconds(150);
     rtos_delay_milliseconds(100); 
 
     GPIO_UP(TPH_MOT_MS1); GPIO_UP(TPH_MOT_MS2); GPIO_UP(TPH_MOT_MS3);
