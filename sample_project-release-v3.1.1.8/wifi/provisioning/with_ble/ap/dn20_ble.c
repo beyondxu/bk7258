@@ -7,6 +7,7 @@
 #include <components/bluetooth/bk_dm_gap_ble_types.h>
 #include <components/bluetooth/bk_dm_gap_ble.h>
 #include <components/bluetooth/bk_dm_gatts.h>
+#include <components/log.h>
 #include <components/system.h>
 
 #define APP_ID 0
@@ -54,7 +55,7 @@ static uint8_t s_adv_len;
 static bool ble_ok(const char *stage, int result)
 {
     if (result == 0) return true;
-    bk_printf("[SINGLE_BLE] stage=%s error=%d\r\n", stage, result);
+    BK_LOGE("SINGLE_BLE", "stage=%s error=%d\r\n", stage, result);
     return false;
 }
 
@@ -68,19 +69,23 @@ static void gap_event(bk_ble_gap_cb_event_t event, bk_ble_gap_cb_param_t *param)
 {
     switch (event) {
     case BK_BLE_GAP_EXT_ADV_PARAMS_SET_COMPLETE_EVT:
-        if (ble_ok("adv_params_complete", param->adv_params_set.status))
+        if (ble_ok("adv_params_complete", param->adv_params_set.status)) {
+            BK_LOGE("SINGLE_BLE", "ADV_PARAMS_READY\r\n");
             (void)ble_ok("adv_data", bk_ble_gap_set_adv_data_raw(ADV_INSTANCE, s_adv_len, s_adv));
+        }
         break;
     case BK_BLE_GAP_EXT_ADV_DATA_RAW_SET_COMPLETE_EVT:
-        if (ble_ok("adv_data_complete", param->adv_data_raw_set.status))
+        if (ble_ok("adv_data_complete", param->adv_data_raw_set.status)) {
+            BK_LOGE("SINGLE_BLE", "ADV_DATA_READY\r\n");
             (void)ble_ok("scan_response", bk_ble_gap_set_scan_rsp_data_raw(ADV_INSTANCE, s_adv_len - 7, s_adv + 7));
+        }
         break;
     case BK_BLE_GAP_EXT_SCAN_RSP_DATA_RAW_SET_COMPLETE_EVT:
         if (ble_ok("scan_response_complete", param->scan_rsp_data_raw_set.status)) start_advertising();
         break;
     case BK_BLE_GAP_EXT_ADV_START_COMPLETE_EVT:
         if (ble_ok("adv_start_complete", param->adv_start.status))
-            bk_printf("[SINGLE_BLE] ADV_READY name=%s service=FF00\r\n", s_name);
+            BK_LOGE("SINGLE_BLE", "ADV_READY name=%s service=FF00\r\n", s_name);
         break;
     default:
         break;
@@ -106,7 +111,7 @@ static void notify_frame(uint8_t category, uint8_t command, uint8_t type,
     if (!s_connected || !(s_notify_cccd[0] & 1) || length > CONTROL_MAX_PAYLOAD) return;
     uint16_t total = CONTROL_OVERHEAD + length;
     if (total > s_notify_mtu - 3) {
-        bk_printf("[SINGLE_BLE] notify_requires_mtu=%u current=%u\r\n", total + 3U, s_notify_mtu);
+        BK_LOGE("SINGLE_BLE", "notify_requires_mtu=%u current=%u\r\n", total + 3U, s_notify_mtu);
         return;
     }
 
@@ -135,7 +140,7 @@ static bk_gatt_status_t handle_control(const uint8_t *frame, uint16_t length)
         return BK_GATT_INVALID_ATTR_LEN;
 
     const uint8_t category = frame[4], command = frame[5];
-    bk_printf("[SINGLE_BLE] QUERY cat=%02x sub=%02x\r\n", category, command);
+    BK_LOGE("SINGLE_BLE", "QUERY cat=%02x sub=%02x\r\n", category, command);
     if (category == 1 && command == 2) {
         static const char serial[] = "DN20-M0333N-001";
         notify_frame(category, command, 2, serial, sizeof(serial));
@@ -185,7 +190,7 @@ static void handle_write(const struct gatts_write_evt_param *write)
     if (write->need_rsp)
         (void)ble_ok("write_response", bk_ble_gatts_send_response(s_interface, write->conn_id, write->trans_id, status, NULL));
     if (subscribed) {
-        bk_printf("[SINGLE_BLE] FF01_SUBSCRIBED\r\n");
+        BK_LOGE("SINGLE_BLE", "FF01_SUBSCRIBED\r\n");
         if (s_notify_mtu >= STATUS_FRAME_MTU) report_status(2, 1);
     }
 }
@@ -212,6 +217,7 @@ static int32_t gatts_event(bk_gatts_cb_event_t event, bk_gatt_if_t interface, bk
     case BK_GATTS_REG_EVT:
         if (param->reg.app_id == APP_ID && ble_ok("register_complete", param->reg.status)) {
             s_interface = param->reg.gatt_if;
+            BK_LOGE("SINGLE_BLE", "GATTS_REGISTERED iface=%u\r\n", s_interface);
             (void)ble_ok("create_ff00", bk_ble_gatts_create_attr_tab(s_attributes, s_interface, ATTR_COUNT, 30));
         }
         break;
@@ -221,12 +227,12 @@ static int32_t gatts_event(bk_gatts_cb_event_t event, bk_gatt_if_t interface, bk
             memcpy(s_handles, param->add_attr_tab.handles, sizeof(s_handles));
             (void)ble_ok("start_ff00", bk_ble_gatts_start_service(s_handles[SERVICE]));
         } else {
-            bk_printf("[SINGLE_BLE] invalid_attribute_table handles=%u\r\n", param->add_attr_tab.num_handle);
+            BK_LOGE("SINGLE_BLE", "invalid_attribute_table handles=%u\r\n", param->add_attr_tab.num_handle);
         }
         break;
     case BK_GATTS_START_EVT:
         if (param->start.service_handle == s_handles[SERVICE] && ble_ok("start_ff00_complete", param->start.status)) {
-            bk_printf("[SINGLE_BLE] GATT_READY FF00 notify=%u write=%u\r\n", s_handles[NOTIFY], s_handles[WRITE]);
+            BK_LOGE("SINGLE_BLE", "GATT_READY FF00 notify=%u write=%u\r\n", s_handles[NOTIFY], s_handles[WRITE]);
             configure_advertising();
         }
         break;
@@ -236,12 +242,12 @@ static int32_t gatts_event(bk_gatts_cb_event_t event, bk_gatt_if_t interface, bk
         s_notify_mtu = 23;
         memset(s_notify_cccd, 0, sizeof(s_notify_cccd));
         memset(s_extra_cccd, 0, sizeof(s_extra_cccd));
-        bk_printf("[SINGLE_BLE] CONNECTED conn=%u\r\n", s_conn_id);
+        BK_LOGE("SINGLE_BLE", "CONNECTED conn=%u\r\n", s_conn_id);
         break;
     case BK_GATTS_DISCONNECT_EVT:
         if (s_connected && param->disconnect.conn_id == s_conn_id) {
             s_connected = false;
-            bk_printf("[SINGLE_BLE] DISCONNECTED conn=%u\r\n", s_conn_id);
+            BK_LOGE("SINGLE_BLE", "DISCONNECTED conn=%u\r\n", s_conn_id);
             start_advertising();
         }
         break;
@@ -249,7 +255,7 @@ static int32_t gatts_event(bk_gatts_cb_event_t event, bk_gatt_if_t interface, bk
         if (s_connected && param->mtu.conn_id == s_conn_id && param->mtu.mtu >= 23) {
             const bool can_report = s_notify_mtu < STATUS_FRAME_MTU && param->mtu.mtu >= STATUS_FRAME_MTU;
             s_notify_mtu = param->mtu.mtu;
-            bk_printf("[SINGLE_BLE] MTU=%u\r\n", s_notify_mtu);
+            BK_LOGE("SINGLE_BLE", "MTU=%u\r\n", s_notify_mtu);
             if (can_report) report_status(2, 1);
         }
         break;
@@ -277,8 +283,9 @@ void dn20_ble_start(void)
     memcpy(s_adv + sizeof(prefix), s_name, sizeof(s_name) - 1);
     s_adv_len = sizeof(prefix) + sizeof(s_name) - 1;
 
-    bk_printf("[SINGLE_BLE] START name=%s mode=connection_test\r\n", s_name);
+    BK_LOGE("SINGLE_BLE", "START name=%s mode=connection_test\r\n", s_name);
     if (!ble_ok("gap_callback", bk_ble_gap_register_callback(gap_event))) return;
     if (!ble_ok("gatts_callback", bk_ble_gatts_register_callback(gatts_event))) return;
-    (void)ble_ok("register", bk_ble_gatts_app_register(APP_ID));
+    if (ble_ok("register", bk_ble_gatts_app_register(APP_ID)))
+        BK_LOGE("SINGLE_BLE", "GATTS_REGISTER_QUEUED\r\n");
 }

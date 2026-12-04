@@ -282,7 +282,8 @@ int main(void)
    if (bk_misc_get_ap_reset_reason() != RESET_SOURCE_FORCE_DEEPSLEEP)
     {
     	bk_pm_module_vote_cpu_freq(PM_DEV_ID_DEFAULT, PM_CPU_FRQ_480M);
-        bk_init();
+        const int sdk_status = bk_init();
+        BK_LOGE("SINGLE_BLE", "BOOT DN20_SINGLE_BLE_V2 sdk_init=%d\r\n", sdk_status);
 	    dwt_delay_init();
         dn20_ble_start();
 		
@@ -373,7 +374,8 @@ int main(void)
     }
     else
     {
-        bk_init();
+        const int sdk_status = bk_init();
+        BK_LOGE("SINGLE_BLE", "BOOT DN20_SINGLE_BLE_V2 sdk_init=%d\r\n", sdk_status);
         dn20_ble_start();
 		BK_LOGE(TAG, "11 bk_init \n" );
      
