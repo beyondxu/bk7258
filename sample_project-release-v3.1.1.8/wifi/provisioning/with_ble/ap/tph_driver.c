@@ -85,16 +85,18 @@ bk_err_t tph_gpio_init(void) {
     return BK_OK;
 }
 
+static void tph_head_on_keep_boost(void) {
+    GPIO_UP(PIN_VL_ENABLE);
+    rtos_delay_milliseconds(10);
+    GPIO_UP(PIN_TPH_ENABLE);
+    rtos_delay_milliseconds(10);
+}
+
 void tph_power_on(void) {
     TPH_LOGI("Enabling Power Rails...\r\n");
     bk_motor_boost_power(1);
-    rtos_delay_milliseconds(30); 
-
-    GPIO_UP(PIN_VL_ENABLE);
-    rtos_delay_milliseconds(10); 
-
-    GPIO_UP(PIN_TPH_ENABLE);
-    rtos_delay_milliseconds(10);
+    rtos_delay_milliseconds(30);
+    tph_head_on_keep_boost();
 }
 
 static void tph_head_off_keep_boost(void) {
@@ -1457,7 +1459,7 @@ void print_magenta_vs_yellow_demo(void) {
     if (!single_preload_paper()) goto stop;
 
     stage = "image_scan";
-    tph_power_on();
+    tph_head_on_keep_boost();
     if (!sweep_color_blocks_line()) goto stop;
     tph_head_off_keep_boost();
     paper_advance_one_line(2920);
