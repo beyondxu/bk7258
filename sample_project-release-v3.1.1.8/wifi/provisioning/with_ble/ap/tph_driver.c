@@ -1342,7 +1342,7 @@ static void sweep_color_blocks_line(void)
     memset(columns[TEST_MAGENTA].m_data, 0xFF, sizeof(columns[TEST_MAGENTA].m_data));
     memset(columns[TEST_YELLOW].y_data, 0xFF, sizeof(columns[TEST_YELLOW].y_data));
 
-    enum { REFERENCE, SKIP_BLANK, TEST_MODE_COUNT };
+    enum { SKIP_BLANK, REFERENCE, TEST_MODE_COUNT };
     struct {
         uint32_t blank_cycles;
         uint32_t ink_cycles;
@@ -1394,8 +1394,8 @@ static void sweep_color_blocks_line(void)
         print_delay_us(delay);
     }
     for (unsigned mode = 0; mode < TEST_MODE_COUNT; mode++) {
-        BLOCK_LOGI("PRINT_AB mode=%s columns=%u ink=%u blank=%u blank_scans=%u steps=%u ink_cycles=%lu blank_cycles=%lu scan_us=%lu\r\n",
-                   mode == REFERENCE ? "reference" : "skip_blank", TEST_HALF,
+        BLOCK_LOGI("PRINT_AB half=%u mode=%s columns=%u ink=%u blank=%u blank_scans=%u steps=%u ink_cycles=%lu blank_cycles=%lu scan_us=%lu\r\n",
+                   mode + 1, mode == REFERENCE ? "reference" : "skip_blank", TEST_HALF,
                    TEST_HALF - timing[mode].blank_count, timing[mode].blank_count,
                    mode == REFERENCE ? timing[mode].blank_count : 0U, TEST_HALF * 6,
                    (unsigned long)timing[mode].ink_cycles, (unsigned long)timing[mode].blank_cycles,
@@ -1408,7 +1408,7 @@ static void sweep_color_blocks_line(void)
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING IDENTICAL CMY PRINT A/B TEST    \r\n");
+    BLOCK_LOGI("   STARTING IDENTICAL CMY PRINT B/A TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
     dwt_delay_init(); 
@@ -1434,7 +1434,7 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    BLOCK_LOGI("Printing 1 pass, reference CMY then blank-skip CMY...\r\n");
+    BLOCK_LOGI("Printing 1 pass, blank-skip CMY then reference CMY...\r\n");
     sweep_color_blocks_line();
     paper_advance_one_line(2920);
     carriage_return_50mm_home_icon();
