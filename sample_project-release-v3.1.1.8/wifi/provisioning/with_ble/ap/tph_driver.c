@@ -1446,14 +1446,6 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(50); 
 
-    GPIO_UP(PAPER_MOT_MS1); GPIO_UP(PAPER_MOT_MS2); GPIO_UP(PAPER_MOT_MS3);
-    GPIO_UP(PAPER_MOT_SLEEP);
-    print_delay_us(100);
-    GPIO_UP(PAPER_MOT_RES);
-    GPIO_DOWN(PAPER_MOT_EN); 
-
-    rtos_delay_milliseconds(10);
-
     if (!single_print_prepare(TEST_SCAN_STEPS, &stage)) goto stop;
     stage = "paper_preload";
     if (!single_preload_paper()) goto stop;
