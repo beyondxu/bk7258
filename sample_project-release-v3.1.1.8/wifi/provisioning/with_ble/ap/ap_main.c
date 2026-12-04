@@ -6,6 +6,7 @@
 #include <components/log.h>
 #include "modules/pm.h"
 
+void dn20_ble_start(void);
 extern uint32_t bk_misc_get_ap_reset_reason(void);
 extern uint32_t bk_misc_get_cp_reset_reason(void);
 
@@ -277,17 +278,14 @@ int main(void)
 {
     //bk_init();
 // 
- //  cli_ble_cfg_init();
- //  ble_network_cfg_start();
 
    if (bk_misc_get_ap_reset_reason() != RESET_SOURCE_FORCE_DEEPSLEEP)
     {
     	bk_pm_module_vote_cpu_freq(PM_DEV_ID_DEFAULT, PM_CPU_FRQ_480M);
         bk_init();
-	    dwt_delay_init();	
+	    dwt_delay_init();
+        dn20_ble_start();
 		
-	    cli_ble_cfg_init();
-        ble_network_cfg_start();
 		BK_LOGE(TAG, "XQJ PMXQJ 00  \n" );
 		
 	
@@ -376,6 +374,7 @@ int main(void)
     else
     {
         bk_init();
+        dn20_ble_start();
 		BK_LOGE(TAG, "11 bk_init \n" );
      
     }

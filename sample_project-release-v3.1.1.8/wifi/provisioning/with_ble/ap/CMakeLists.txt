@@ -1,5 +1,5 @@
 set(incs .)
-set(srcs ap_main.c ble_cfg_utils.c motor_sdk_driver.c tph_driver.c) 
+set(srcs ap_main.c dn20_ble.c motor_sdk_driver.c tph_driver.c)
 
 set(priv_req   json)
 
