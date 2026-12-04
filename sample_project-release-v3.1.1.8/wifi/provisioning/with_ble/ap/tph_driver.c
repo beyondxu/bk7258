@@ -1448,7 +1448,7 @@ void print_magenta_vs_yellow_demo(void) {
 
     if (!single_print_prepare(TEST_SCAN_STEPS, &stage)) goto stop;
     stage = "paper_preload";
-    if (!single_preload_paper()) goto stop;
+    if (!single_preload_paper(SINGLE_PRELOAD_STEPS)) goto stop;
 
     stage = "image_scan";
     tph_power_on();
@@ -1476,4 +1476,19 @@ power_down:
     GPIO_UP(TPH_MOT_EN);   GPIO_DOWN(TPH_MOT_SLEEP);
     GPIO_UP(PAPER_MOT_EN); GPIO_DOWN(PAPER_MOT_SLEEP);
     tph_power_off();
+}
+void single_paper_only_diagnostic(void)
+{
+    const unsigned steps = 1200;
+    dwt_delay_init();
+    tph_gpio_init();
+    bk_motor_gpio_config_init();
+    bk_motor_boost_power(1);
+    rtos_delay_milliseconds(250);
+
+    BLOCK_LOGI("U5_ONLY_BEGIN steps=%u U4_asleep head_OFF\r\n", steps);
+    const bool completed = single_preload_paper(steps);
+    bk_motor_set_state(0, 0);
+    tph_power_off();
+    BLOCK_LOGI("U5_ONLY_END result=%s U4_asleep head_OFF\r\n", completed ? "pulses_complete" : "stopped");
 }

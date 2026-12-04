@@ -219,17 +219,18 @@ static bool single_print_prepare(unsigned scan_steps, const char **stage)
     return true;
 }
 
-static bool single_paper_stop(const char *reason, unsigned sent, uint64_t start_us)
+static bool single_paper_stop(const char *reason, unsigned sent, unsigned steps, uint64_t start_us)
 {
     GPIO_UP(PAPER_MOT_EN);
     printf("[SINGLE_PREP] PAPER_PRELOAD_STOP reason=%s steps=%u/%u nFAULT45=%u elapsed_us=%lu head_OFF\r\n",
-           reason, sent, (unsigned)SINGLE_PRELOAD_STEPS, (unsigned)bk_gpio_get_input(PAPER_MOT_nFA),
+           reason, sent, steps, (unsigned)bk_gpio_get_input(PAPER_MOT_nFA),
            (unsigned long)(bk_aon_rtc_get_us() - start_us));
     return false;
 }
 
-static bool single_preload_paper(void)
+static bool single_preload_paper(unsigned steps)
 {
+    if (!steps || steps > SINGLE_PRELOAD_STEPS) return false;
     /* Enable U5 only after U4 is parked and the head is off. */
     GPIO_DOWN(PAPER_MOT_STEP);
     GPIO_DOWN(PAPER_MOT_DIR);
@@ -246,39 +247,39 @@ static bool single_preload_paper(void)
     const unsigned ramp = 250, cruise_low_us = 550, ramp_span_us = 950;
     const unsigned resume_limit = 2, resume_min_gap = 256;
     printf("[SINGLE_PREP] PAPER_PRELOAD_BEGIN steps=%u dir=0 ms3_gpio=%u nFAULT45=%u cruise_low_us=%u head_OFF\r\n",
-           (unsigned)SINGLE_PRELOAD_STEPS, (unsigned)PAPER_MOT_MS3, (unsigned)bk_gpio_get_input(PAPER_MOT_nFA), cruise_low_us);
+           steps, (unsigned)PAPER_MOT_MS3, (unsigned)bk_gpio_get_input(PAPER_MOT_nFA), cruise_low_us);
 
     const uint64_t start_us = bk_aon_rtc_get_us();
     unsigned last_resume_step = 0, resumes = 0;
     for (unsigned sent = 0; ; ++sent) {
         if (bk_gpio_get_input(PAPER_MOT_nFA) == 0) {
-            if (!sent || sent == SINGLE_PRELOAD_STEPS)
-                return single_paper_stop("U5_NFAULT_AT_ENDPOINT", sent, start_us);
+            if (!sent || sent == steps)
+                return single_paper_stop("U5_NFAULT_AT_ENDPOINT", sent, steps, start_us);
 
             /* Hold STEP low, and only resume isolated pulses after a quiet interval. */
             print_delay_us(80);
             if (bk_gpio_get_input(PAPER_MOT_nFA) == 0)
-                return single_paper_stop("U5_NFAULT_HELD_LOW", sent, start_us);
+                return single_paper_stop("U5_NFAULT_HELD_LOW", sent, steps, start_us);
             if (resumes >= resume_limit || (resumes && sent - last_resume_step < resume_min_gap))
-                return single_paper_stop("U5_NFAULT_REPEATED", sent, start_us);
+                return single_paper_stop("U5_NFAULT_REPEATED", sent, steps, start_us);
             for (unsigned quiet = 0; quiet < SINGLE_NFAULT_STABLE_US; quiet += SINGLE_NFAULT_POLL_US) {
                 print_delay_us(SINGLE_NFAULT_POLL_US);
                 if (bk_gpio_get_input(PAPER_MOT_nFA) == 0)
-                    return single_paper_stop("U5_NFAULT_REASSERTED", sent, start_us);
+                    return single_paper_stop("U5_NFAULT_REASSERTED", sent, steps, start_us);
             }
             last_resume_step = sent;
             ++resumes;
             printf("[SINGLE_PREP] U5_NFAULT_RESUME steps=%u count=%u stable_us=%u\r\n",
                    sent, resumes, (unsigned)SINGLE_NFAULT_STABLE_US);
             if (bk_gpio_get_input(PAPER_MOT_nFA) == 0)
-                return single_paper_stop("U5_NFAULT_REASSERTED", sent, start_us);
+                return single_paper_stop("U5_NFAULT_REASSERTED", sent, steps, start_us);
         }
         if (bk_aon_rtc_get_us() - start_us > 8000000U)
-            return single_paper_stop("TIMEOUT", sent, start_us);
-        if (sent == SINGLE_PRELOAD_STEPS) break;
+            return single_paper_stop("TIMEOUT", sent, steps, start_us);
+        if (sent == steps) break;
 
         const unsigned since_resume = sent - last_resume_step;
-        const unsigned remaining = SINGLE_PRELOAD_STEPS - 1 - sent;
+        const unsigned remaining = steps - 1 - sent;
         const unsigned ramp_step = since_resume < remaining ? since_resume : remaining;
         unsigned low_us = cruise_low_us;
         if (ramp_step < ramp) low_us += ramp_span_us * (ramp - ramp_step) / ramp;
@@ -288,7 +289,7 @@ static bool single_preload_paper(void)
         print_delay_us(low_us);
     }
     printf("[SINGLE_PREP] PAGE_PRELOAD_DONE steps=%u elapsed_us=%lu fault_resumes=%u head_OFF\r\n",
-           (unsigned)SINGLE_PRELOAD_STEPS, (unsigned long)(bk_aon_rtc_get_us() - start_us), resumes);
+           steps, (unsigned long)(bk_aon_rtc_get_us() - start_us), resumes);
     return true;
 }
 #endif
