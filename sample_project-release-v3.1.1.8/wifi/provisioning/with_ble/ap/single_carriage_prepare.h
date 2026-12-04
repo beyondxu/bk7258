@@ -183,17 +183,20 @@ static bool single_pad_visit(unsigned visit, unsigned rounds, unsigned min_seek,
 
     *stage = "return";
     unsigned sent;
-    if (!single_move_carriage(*measured, false, SINGLE_LEAVE_PAD, &sent)) return false;
+    const bool print_start = visit == SINGLE_PAGE_VISITS;
+    /* Start every seek at the seal. On the last visit shorten only the return. */
+    const unsigned return_steps = *measured - (print_start ? SINGLE_SEAL_INSET : 0U);
+    if (!single_move_carriage(return_steps, false, SINGLE_LEAVE_PAD, &sent)) return false;
     printf("[SINGLE_PREP] visit=%u return_steps=%u endpoint=%s head_OFF\r\n",
-           visit, sent, visit == SINGLE_PAGE_VISITS ? "PRINT_START" : "SEAL");
-    if (visit != SINGLE_PAGE_VISITS) rtos_delay_milliseconds(SINGLE_SEAL_HOLD_MS);
+           visit, sent, print_start ? "PRINT_START" : "SEAL");
+    if (!print_start) rtos_delay_milliseconds(SINGLE_SEAL_HOLD_MS);
     return true;
 }
 
 static bool single_print_prepare(unsigned scan_steps, const char **stage)
 {
     unsigned full_stroke;
-    printf("[SINGLE_PREP] BOOT_V8 assume_initial_seal gpio24=%u u4_nfault_monitor=%u seek_low_us=%u feed=0\r\n",
+    printf("[SINGLE_PREP] BOOT_V9 assume_initial_seal gpio24=%u u4_nfault_monitor=%u seek_low_us=%u feed=0\r\n",
            (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN), (unsigned)SINGLE_U4_NFAULT_MONITOR,
            (unsigned)SINGLE_BOOT_STEP_LOW_US);
     if (!single_pad_visit(0, SINGLE_BOOT_SPRAYS, scan_steps + SINGLE_SEAL_INSET + SINGLE_PAD_MARGIN,
@@ -206,14 +209,10 @@ static bool single_print_prepare(unsigned scan_steps, const char **stage)
         !single_move_carriage(SINGLE_SHORT_STEPS, false, SINGLE_CLEAR_PATH, &sent)) return false;
     printf("[SINGLE_PREP] PAGE_SHORT_DONE steps_each=%u rounds=1 head_OFF\r\n", (unsigned)SINGLE_SHORT_STEPS);
 
+    const unsigned expected = full_stroke;
+    unsigned cap = expected + SINGLE_OC3_WINDOW;
+    if (cap > SINGLE_SEEK_LIMIT) cap = SINGLE_SEEK_LIMIT;
     for (unsigned visit = 1; visit <= SINGLE_PAGE_VISITS; ++visit) {
-        const bool last = visit == SINGLE_PAGE_VISITS;
-        *stage = "print_start_inset";
-        if (last && !single_move_carriage(SINGLE_SEAL_INSET, true, SINGLE_CLEAR_PATH, &sent)) return false;
-
-        unsigned expected = full_stroke - (last ? SINGLE_SEAL_INSET : 0);
-        unsigned cap = expected + SINGLE_OC3_WINDOW;
-        if (cap > SINGLE_SEEK_LIMIT) cap = SINGLE_SEEK_LIMIT;
         unsigned measured;
         if (!single_pad_visit(visit, SINGLE_PAGE_SPRAYS, expected - SINGLE_OC3_WINDOW, cap, &measured, stage)) return false;
     }
@@ -222,28 +221,17 @@ static bool single_print_prepare(unsigned scan_steps, const char **stage)
 
 static bool single_preload_paper(void)
 {
-    /* Keep U5 asleep during carriage preparation. Enable just before feeding. */
-    GPIO_DOWN(PAPER_MOT_STEP);
+    /* Retain the pulse pacing and wake sequence of the V5 print baseline. */
     GPIO_DOWN(PAPER_MOT_DIR);
-    GPIO_UP(PAPER_MOT_MS1);
-    GPIO_UP(PAPER_MOT_MS2);
-    GPIO_UP(PAPER_MOT_MS3);
-    GPIO_UP(PAPER_MOT_SLEEP);
-    rtos_delay_milliseconds(5);
-    GPIO_UP(PAPER_MOT_RES);
-    rtos_delay_milliseconds(2);
-    GPIO_DOWN(PAPER_MOT_EN);
-    rtos_delay_milliseconds(10);
-
-    printf("[SINGLE_PREP] PAPER_PRELOAD_BEGIN steps=%u dir=0 ms3_gpio=%u nFAULT45=%u head_OFF\r\n",
+    print_delay_us(20);
+    printf("[SINGLE_PREP] PAPER_PRELOAD_BEGIN profile=v5 steps=%u dir=0 ms3_gpio=%u nFAULT45=%u head_OFF\r\n",
            (unsigned)SINGLE_PRELOAD_STEPS, (unsigned)PAPER_MOT_MS3, (unsigned)bk_gpio_get_input(PAPER_MOT_nFA));
 
-    const unsigned ramp = 250, cruise_low_us = 1000, ramp_span_us = 2000;
     const uint64_t start_us = bk_aon_rtc_get_us();
     for (unsigned sent = 0; ; ++sent) {
         const unsigned fault_level = (unsigned)bk_gpio_get_input(PAPER_MOT_nFA);
         const uint64_t elapsed_us = bk_aon_rtc_get_us() - start_us;
-        if (!fault_level || elapsed_us > 10000000U) {
+        if (!fault_level || elapsed_us > 5000000U) {
             GPIO_UP(PAPER_MOT_EN);
             printf("[SINGLE_PREP] PAPER_PRELOAD_STOP reason=%s steps=%u/%u nFAULT45=%u elapsed_us=%lu head_OFF\r\n",
                    fault_level ? "TIMEOUT" : "U5_NFAULT_LOW", sent, (unsigned)SINGLE_PRELOAD_STEPS,
@@ -252,15 +240,10 @@ static bool single_preload_paper(void)
         }
         if (sent == SINGLE_PRELOAD_STEPS) break;
 
-        const unsigned remaining = SINGLE_PRELOAD_STEPS - 1 - sent;
-        const unsigned ramp_step = sent < remaining ? sent : remaining;
-        unsigned low_us = cruise_low_us;
-        if (ramp_step < ramp) low_us += ramp_span_us * (ramp - ramp_step) / ramp;
         GPIO_UP(PAPER_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(PAPER_MOT_STEP);
-        print_delay_us(low_us);
-        if ((sent & 31U) == 31U) rtos_delay_milliseconds(1);
+        print_delay_us(250);
     }
     printf("[SINGLE_PREP] PAGE_PRELOAD_DONE steps=%u elapsed_us=%lu head_OFF\r\n",
            (unsigned)SINGLE_PRELOAD_STEPS, (unsigned long)(bk_aon_rtc_get_us() - start_us));
