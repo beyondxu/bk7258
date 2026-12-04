@@ -1319,44 +1319,36 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
     GPIO_DOWN(PIN_TPH_CE);
 }
 
-enum { TEST_COLUMNS = 1180, TEST_HALF = TEST_COLUMNS / 2, TEST_DASH = TEST_HALF / 10 };
-enum test_column_kind { MAGENTA, BLANK_SCAN, YELLOW, BLANK_SKIP, TEST_KIND_COUNT };
+enum { TEST_COLUMNS = 1180, TEST_HALF = TEST_COLUMNS / 2, COLOR_WIDTH = 180, SIDE_MARGIN = 25 };
+enum test_ink { TEST_BLANK, TEST_CYAN, TEST_MAGENTA, TEST_YELLOW, TEST_INK_COUNT };
 
-static enum test_column_kind test_column(uint32_t index, TphTestColumn_t *column)
+static enum test_ink test_pattern_ink(unsigned column)
 {
-    const bool left = index < TEST_HALF;
-    const bool ink = (index / TEST_DASH) % 2 == 0;
-    memset(column, 0, sizeof(*column));
-    if (!ink) return left ? BLANK_SCAN : BLANK_SKIP;
-    if (left) {
-        memset(column->m_data, 0xFF, sizeof(column->m_data));
-        return MAGENTA;
-    }
-    memset(column->y_data, 0xFF, sizeof(column->y_data));
-    return YELLOW;
-}
+    if (column < SIDE_MARGIN || column >= TEST_HALF - SIDE_MARGIN) return TEST_BLANK;
 
-/* The motor driver is disabled and reset, with boost and the printhead off. */
-static void test_step_gpio_writes(void)
-{
-    const uint32_t pairs = 1024;
-    uint64_t start_us = bk_aon_rtc_get_us();
-    uint32_t start_cycles = DWT_CYCCNT;
-    for (uint32_t i = 0; i < pairs; i++) {
-        GPIO_UP(TPH_MOT_STEP);
-        GPIO_DOWN(TPH_MOT_STEP);
-    }
-    uint32_t cycles = DWT_CYCCNT - start_cycles;
-    uint32_t elapsed_us = (uint32_t)(bk_aon_rtc_get_us() - start_us);
-    BLOCK_LOGI("GPIO_BENCH step_gpio=19 writes=%lu loop_cycles=%lu loop_us=%lu driver_asleep pad_unmeasured\r\n",
-               (unsigned long)(pairs * 2), (unsigned long)cycles, (unsigned long)elapsed_us);
+    column -= SIDE_MARGIN;
+    const unsigned within_color = column % COLOR_WIDTH;
+    const enum test_ink ink = (enum test_ink)(TEST_CYAN + column / COLOR_WIDTH);
+    if (within_color < 64) return ink;
+    if (within_color < 144) return within_color % 20 < 10 ? ink : TEST_BLANK;
+    if (within_color < 168 && (within_color - 144) % 8 == 0) return ink;
+    return TEST_BLANK;
 }
 
 static void sweep_color_blocks_line(void)
 {
-    TphTestColumn_t col_data;
-    uint32_t column_cycles[TEST_KIND_COUNT] = {0};
-    uint32_t motor_cycles = 0;
+    TphTestColumn_t columns[TEST_INK_COUNT] = {0};
+    memset(columns[TEST_CYAN].c_data, 0xFF, sizeof(columns[TEST_CYAN].c_data));
+    memset(columns[TEST_MAGENTA].m_data, 0xFF, sizeof(columns[TEST_MAGENTA].m_data));
+    memset(columns[TEST_YELLOW].y_data, 0xFF, sizeof(columns[TEST_YELLOW].y_data));
+
+    enum { REFERENCE, SKIP_BLANK, TEST_MODE_COUNT };
+    struct {
+        uint32_t blank_cycles;
+        uint32_t ink_cycles;
+        uint32_t elapsed_us;
+        unsigned blank_count;
+    } timing[TEST_MODE_COUNT] = {0};
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
@@ -1369,24 +1361,30 @@ static void sweep_color_blocks_line(void)
         print_delay_us(delay);
     }
 
-    const uint64_t sweep_start_us = bk_aon_rtc_get_us();
-    for (uint32_t col = 0; col < TEST_COLUMNS; col++) {
-        const enum test_column_kind kind = test_column(col, &col_data);
-        const uint32_t fire_start = DWT_CYCCNT;
-        /* CE and D are already low on return from the preceding column. */
-        if (kind != BLANK_SKIP) tph_fire_one_column(&col_data);
-        const uint32_t motor_start = DWT_CYCCNT;
-        column_cycles[kind] += motor_start - fire_start;
+    for (unsigned mode = 0; mode < TEST_MODE_COUNT; mode++) {
+        const uint64_t start_us = bk_aon_rtc_get_us();
+        for (unsigned col = 0; col < TEST_HALF; col++) {
+            const enum test_ink ink = test_pattern_ink(col);
+            const uint32_t fire_start = DWT_CYCCNT;
+            /* CE and D are already low on return from the preceding column. */
+            if (ink != TEST_BLANK || mode == REFERENCE) tph_fire_one_column(&columns[ink]);
+            const uint32_t fire_cycles = DWT_CYCCNT - fire_start;
+            if (ink == TEST_BLANK) {
+                timing[mode].blank_cycles += fire_cycles;
+                timing[mode].blank_count++;
+            } else {
+                timing[mode].ink_cycles += fire_cycles;
+            }
 
-        for (int m = 0; m < 6; m++) {
-            GPIO_UP(TPH_MOT_STEP);
-            print_delay_us(4);
-            GPIO_DOWN(TPH_MOT_STEP);
-            print_delay_us(300);
+            for (int m = 0; m < 6; m++) {
+                GPIO_UP(TPH_MOT_STEP);
+                print_delay_us(4);
+                GPIO_DOWN(TPH_MOT_STEP);
+                print_delay_us(300);
+            }
         }
-        motor_cycles += DWT_CYCCNT - motor_start;
+        timing[mode].elapsed_us = (uint32_t)(bk_aon_rtc_get_us() - start_us);
     }
-    const uint32_t sweep_us = (uint32_t)(bk_aon_rtc_get_us() - sweep_start_us);
 
     for (int step = 0; step < 200; step++) {
         uint32_t delay = 300 + ((1000 - 300) * step / 200);
@@ -1395,25 +1393,28 @@ static void sweep_color_blocks_line(void)
         GPIO_DOWN(TPH_MOT_STEP);
         print_delay_us(delay);
     }
-    BLOCK_LOGI("COLUMN_BENCH cols_each=%u magenta_cycles=%lu blank_scan_cycles=%lu yellow_cycles=%lu blank_skip_cycles=%lu motor_cycles=%lu sweep_us=%lu delay_assumes_mhz=480\r\n",
-               TEST_HALF / 2, (unsigned long)column_cycles[MAGENTA], (unsigned long)column_cycles[BLANK_SCAN],
-               (unsigned long)column_cycles[YELLOW], (unsigned long)column_cycles[BLANK_SKIP],
-               (unsigned long)motor_cycles, (unsigned long)sweep_us);
+    for (unsigned mode = 0; mode < TEST_MODE_COUNT; mode++) {
+        BLOCK_LOGI("PRINT_AB mode=%s columns=%u ink=%u blank=%u blank_scans=%u steps=%u ink_cycles=%lu blank_cycles=%lu scan_us=%lu\r\n",
+                   mode == REFERENCE ? "reference" : "skip_blank", TEST_HALF,
+                   TEST_HALF - timing[mode].blank_count, timing[mode].blank_count,
+                   mode == REFERENCE ? timing[mode].blank_count : 0U, TEST_HALF * 6,
+                   (unsigned long)timing[mode].ink_cycles, (unsigned long)timing[mode].blank_cycles,
+                   (unsigned long)timing[mode].elapsed_us);
+    }
 }
 
 // ============================================================================
-// 【测试入口】左品红 右黄色，比较空列扫描与跳过
+// 【测试入口】相同三色图案，比较空列扫描与跳过
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING M/Y DASHED COLUMN A/B TEST    \r\n");
+    BLOCK_LOGI("   STARTING IDENTICAL CMY PRINT A/B TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    test_step_gpio_writes();
     tph_power_on(); 
     rtos_delay_milliseconds(100); 
 
@@ -1433,7 +1434,7 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    BLOCK_LOGI("Printing 1 pass, left full blank scan, right blank skip...\r\n");
+    BLOCK_LOGI("Printing 1 pass, reference CMY then blank-skip CMY...\r\n");
     sweep_color_blocks_line();
     paper_advance_one_line(2920);
     carriage_return_50mm_home_icon();
