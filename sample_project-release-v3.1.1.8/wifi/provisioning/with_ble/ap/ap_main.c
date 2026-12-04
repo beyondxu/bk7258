@@ -27,7 +27,7 @@ extern uint32_t bk_misc_get_cp_reset_reason(void);
 // ==========================================
 static uint8_t check_motor_fault(void) {
     // 读取 U4 和 U5 的故障引脚 (低电平代表异常)
-    uint8_t u4_fault = (bk_gpio_get_input(TPH_MOT_nFA) == 0);
+    uint8_t u4_fault = single_u4_fault_active();
     uint8_t u5_fault =(bk_gpio_get_input(PAPER_MOT_nFA) == 0);
 
     if (u4_fault || u5_fault) {
@@ -87,7 +87,7 @@ void run_dual_motor_testx(void) {
 	   TEST_LOGD("1. Initializing BK7258 GPIO settings...\r\n");
 	   bk_motor_gpio_config_init();
 	
-	   TEST_LOGD("00 falut pin,TPH_MOT_nFA=%d,PAPER_MOT_nFA=%d...\r\n",bk_gpio_get_input(TPH_MOT_nFA),bk_gpio_get_input(PAPER_MOT_nFA));
+	   TEST_LOGD("00 falut pin,u4_fault=%d,paper_nFAULT=%d...\r\n",single_u4_fault_active(),bk_gpio_get_input(PAPER_MOT_nFA));
 	   // Step 2: 启动 LDO/Boost 15V 供电轨
 	   TEST_LOGD("2. Enabling 15V Boost Power...\r\n");
 	   bk_motor_boost_power(1);
@@ -101,7 +101,7 @@ void run_dual_motor_testx(void) {
 	   err = bk_motor_move_run(0, 400000, 1, 1000); // 1000us 间距
 	   if (err != BK_OK) goto fault_handler;
 	
-	   TEST_LOGD(" 111 falut pin,TPH_MOT_nFA=%d,PAPER_MOT_nFA=%d...\r\n",bk_gpio_get_input(TPH_MOT_nFA),bk_gpio_get_input(PAPER_MOT_nFA));
+	   TEST_LOGD(" 111 falut pin,u4_fault=%d,paper_nFAULT=%d...\r\n",single_u4_fault_active(),bk_gpio_get_input(PAPER_MOT_nFA));
 	   delay_ms(500); // 停顿 500ms
 	
 	   TEST_LOGD("	 Carriage rotating Backward 400 steps...\r\n");

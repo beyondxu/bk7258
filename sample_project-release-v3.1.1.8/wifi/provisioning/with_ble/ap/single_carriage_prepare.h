@@ -44,9 +44,9 @@ static bool single_oc3_init(void)
 
 static bool single_move_stop(const char *reason, unsigned steps, bool toward_pad, uint64_t start_us)
 {
-    printf("[SINGLE_PREP] MOTION_STOP reason=%s steps=%u toward_pad=%u gpio24=%u nFAULT48=%u elapsed_us=%lu\r\n",
+    printf("[SINGLE_PREP] MOTION_STOP reason=%s steps=%u toward_pad=%u gpio24=%u u4_nfault_monitor=%u elapsed_us=%lu\r\n",
            reason, steps, (unsigned)toward_pad, (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN),
-           (unsigned)bk_gpio_get_input(TPH_MOT_nFA), (unsigned long)(bk_aon_rtc_get_us() - start_us));
+           (unsigned)SINGLE_U4_NFAULT_MONITOR, (unsigned long)(bk_aon_rtc_get_us() - start_us));
     return false;
 }
 
@@ -69,10 +69,10 @@ static bool single_move_carriage(unsigned steps, bool toward_pad, enum single_mo
     unsigned last_resume_step = 0;
     unsigned resumes = 0;
     for (unsigned i = 0; i <= steps; ++i) {
-        if (bk_gpio_get_input(TPH_MOT_nFA) == 0) {
+        if (single_u4_fault_active()) {
             /* Pause with STEP low. Only the initial sensor-referenced seek may resume. */
             print_delay_us(80);
-            if (bk_gpio_get_input(TPH_MOT_nFA) == 0)
+            if (single_u4_fault_active())
                 return single_move_stop("U4_NFAULT_HELD_LOW", i, toward_pad, start_us);
             if (!boot_seek || i == 0)
                 return single_move_stop("U4_NFAULT_PULSE", i, toward_pad, start_us);
@@ -81,14 +81,14 @@ static bool single_move_carriage(unsigned steps, bool toward_pad, enum single_mo
                 return single_move_stop("U4_NFAULT_REPEATED", i, toward_pad, start_us);
             for (unsigned quiet = 0; quiet < SINGLE_NFAULT_STABLE_US; quiet += SINGLE_NFAULT_POLL_US) {
                 print_delay_us(SINGLE_NFAULT_POLL_US);
-                if (bk_gpio_get_input(TPH_MOT_nFA) == 0)
+                if (single_u4_fault_active())
                     return single_move_stop("U4_NFAULT_REASSERTED", i, toward_pad, start_us);
             }
             last_resume_step = i;
             ++resumes;
             printf("[SINGLE_PREP] U4_NFAULT_RESUME steps=%u count=%u stable_us=%u\r\n",
                    i, resumes, (unsigned)SINGLE_NFAULT_STABLE_US);
-            if (bk_gpio_get_input(TPH_MOT_nFA) == 0)
+            if (single_u4_fault_active())
                 return single_move_stop("U4_NFAULT_REASSERTED", i, toward_pad, start_us);
         }
         if (bk_aon_rtc_get_us() - start_us > timeout_us)
@@ -99,7 +99,7 @@ static bool single_move_carriage(unsigned steps, bool toward_pad, enum single_mo
             /* Verify the edge with STEP held low. */
             print_delay_us(200);
             on_pad = single_pad_active();
-            if (bk_gpio_get_input(TPH_MOT_nFA) == 0)
+            if (single_u4_fault_active())
                 return single_move_stop("U4_NFAULT_DURING_OC3_CONFIRM", i, toward_pad, start_us);
             if (on_pad) return true;
         }
@@ -136,7 +136,7 @@ static bool single_flash_on_pad(unsigned rounds)
 
     unsigned completed = 0;
     for (; completed < rounds; ++completed) {
-        if (!single_pad_active() || bk_gpio_get_input(TPH_MOT_nFA) == 0) break;
+        if (!single_pad_active() || single_u4_fault_active()) break;
         tph_fire_one_column(&full);
         if ((completed + 1U) % 8U == 0 && completed + 1U < rounds) rtos_delay_milliseconds(5);
     }
@@ -144,7 +144,7 @@ static bool single_flash_on_pad(unsigned rounds)
     tph_head_off_keep_boost();
     printf("[SINGLE_PREP] flash completed=%u/%u gpio24=%u head_OFF\r\n",
            completed, rounds, (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN));
-    return completed == rounds && single_pad_active() && bk_gpio_get_input(TPH_MOT_nFA) != 0;
+    return completed == rounds && single_pad_active() && !single_u4_fault_active();
 }
 
 static bool single_pad_visit(unsigned visit, unsigned rounds, unsigned min_seek, unsigned max_seek,
@@ -181,8 +181,8 @@ static bool single_pad_visit(unsigned visit, unsigned rounds, unsigned min_seek,
 static bool single_print_prepare(unsigned scan_steps, const char **stage)
 {
     unsigned full_stroke;
-    printf("[SINGLE_PREP] BOOT_V4 assume_initial_seal gpio24=%u nFAULT48=%u seek_low_us=%u feed=0\r\n",
-           (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN), (unsigned)bk_gpio_get_input(TPH_MOT_nFA),
+    printf("[SINGLE_PREP] BOOT_V5 assume_initial_seal gpio24=%u u4_nfault_monitor=%u seek_low_us=%u feed=0\r\n",
+           (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN), (unsigned)SINGLE_U4_NFAULT_MONITOR,
            (unsigned)SINGLE_BOOT_STEP_LOW_US);
     if (!single_pad_visit(0, SINGLE_BOOT_SPRAYS, scan_steps + SINGLE_SEAL_INSET + SINGLE_PAD_MARGIN,
                           SINGLE_SEEK_LIMIT, &full_stroke, stage)) return false;

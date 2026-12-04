@@ -60,7 +60,9 @@ bk_err_t bk_motor_gpio_config_init(void) {
     safe_gpio_config_output(TPH_MOT_MS3, GPIO_PULL_DISABLE);
     safe_gpio_config_output(TPH_MOT_RES, GPIO_PULL_UP_EN);   
     safe_gpio_config_output(TPH_MOT_SLEEP, GPIO_PULL_DISABLE); 
+#if SINGLE_U4_NFAULT_MONITOR
     safe_gpio_config_input_pullup(TPH_MOT_nFA);
+#endif
 
     // 进纸电机 (U5)
     safe_gpio_config_output(PAPER_MOT_STEP, GPIO_PULL_DISABLE);
@@ -138,7 +140,7 @@ bk_err_t bk_motor_move_run(uint8_t is_tph_motor, uint32_t steps, uint8_t directi
         bk_delay_us(speed_delay_us);
 
         // 硬件故障保护检测（纯软件极速读取，不阻塞调度）
-        if (bk_gpio_get_input(pin_nfa) == 0) {
+        if (is_tph_motor ? single_u4_fault_active() : bk_gpio_get_input(PAPER_MOT_nFA) == 0) {
             SET_GPIO_HIGH(pin_en); 
             TEST_LOGE("Motor Fault detected on Pin %d!\r\n", pin_nfa);
             return BK_FAIL; 
@@ -214,7 +216,7 @@ bk_err_t u4_motor_move_ramped(uint32_t steps, uint8_t direction,
         // ----------------------------------------------------
         // 3. 硬件过流/故障保护检测
         // ----------------------------------------------------
-        if (bk_gpio_get_input(TPH_MOT_nFA) == 0) {
+        if (single_u4_fault_active()) {
             SET_GPIO_HIGH(TPH_MOT_EN); // 立即关闭输出
             U4_LOGE("ATD5984 U4 Fault Triggered on Step %d!\r\n", i);
             return BK_FAIL;
