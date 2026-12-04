@@ -13,6 +13,10 @@ enum {
     SINGLE_PAD_MARGIN = 187,
     SINGLE_BOOT_STEP_LOW_US = 500,
     SINGLE_BOOT_TIMEOUT_US = 9000000,
+    SINGLE_BOOT_MAX_FAULT_RESUMES = 4,
+    SINGLE_BOOT_FAULT_MIN_GAP_STEPS = 256,
+    SINGLE_NFAULT_STABLE_US = 1000,
+    SINGLE_NFAULT_POLL_US = 20,
     SINGLE_MOVE_TIMEOUT_US = 7000000,
     SINGLE_PRELOAD_STEPS = 6240,
     SINGLE_BOOT_SPRAYS = 80,
@@ -62,12 +66,30 @@ static bool single_move_carriage(unsigned steps, bool toward_pad, enum single_mo
     const uint64_t start_us = bk_aon_rtc_get_us();
     const unsigned ramp = steps < 400 ? steps / 2 : 200;
     bool released = mode != SINGLE_LEAVE_PAD;
+    unsigned last_resume_step = 0;
+    unsigned resumes = 0;
     for (unsigned i = 0; i <= steps; ++i) {
         if (bk_gpio_get_input(TPH_MOT_nFA) == 0) {
-            /* No further STEP pulses after a driver fault, even if it clears. */
+            /* Pause with STEP low. Only the initial sensor-referenced seek may resume. */
             print_delay_us(80);
-            const bool held = bk_gpio_get_input(TPH_MOT_nFA) == 0;
-            return single_move_stop(held ? "U4_NFAULT_HELD_LOW" : "U4_NFAULT_PULSE", i, toward_pad, start_us);
+            if (bk_gpio_get_input(TPH_MOT_nFA) == 0)
+                return single_move_stop("U4_NFAULT_HELD_LOW", i, toward_pad, start_us);
+            if (!boot_seek || i == 0)
+                return single_move_stop("U4_NFAULT_PULSE", i, toward_pad, start_us);
+            if (resumes >= SINGLE_BOOT_MAX_FAULT_RESUMES ||
+                (resumes && i - last_resume_step < SINGLE_BOOT_FAULT_MIN_GAP_STEPS))
+                return single_move_stop("U4_NFAULT_REPEATED", i, toward_pad, start_us);
+            for (unsigned quiet = 0; quiet < SINGLE_NFAULT_STABLE_US; quiet += SINGLE_NFAULT_POLL_US) {
+                print_delay_us(SINGLE_NFAULT_POLL_US);
+                if (bk_gpio_get_input(TPH_MOT_nFA) == 0)
+                    return single_move_stop("U4_NFAULT_REASSERTED", i, toward_pad, start_us);
+            }
+            last_resume_step = i;
+            ++resumes;
+            printf("[SINGLE_PREP] U4_NFAULT_RESUME steps=%u count=%u stable_us=%u\r\n",
+                   i, resumes, (unsigned)SINGLE_NFAULT_STABLE_US);
+            if (bk_gpio_get_input(TPH_MOT_nFA) == 0)
+                return single_move_stop("U4_NFAULT_REASSERTED", i, toward_pad, start_us);
         }
         if (bk_aon_rtc_get_us() - start_us > timeout_us)
             return single_move_stop("TIMEOUT", i, toward_pad, start_us);
@@ -93,8 +115,10 @@ static bool single_move_carriage(unsigned steps, bool toward_pad, enum single_mo
         }
 
         unsigned low_us = cruise_low_us;
-        if (i < ramp) low_us += ramp_span_us * (ramp - i) / ramp;
-        else if (i >= steps - ramp) low_us += ramp_span_us * (i + ramp + 1 - steps) / ramp;
+        const unsigned ramp_up_step = i - last_resume_step;
+        const unsigned ramp_down_step = steps - 1U - i;
+        const unsigned ramp_step = ramp_up_step < ramp_down_step ? ramp_up_step : ramp_down_step;
+        if (ramp_step < ramp) low_us += ramp_span_us * (ramp - ramp_step) / ramp;
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
@@ -157,7 +181,7 @@ static bool single_pad_visit(unsigned visit, unsigned rounds, unsigned min_seek,
 static bool single_print_prepare(unsigned scan_steps, const char **stage)
 {
     unsigned full_stroke;
-    printf("[SINGLE_PREP] BOOT_V2 assume_initial_seal gpio24=%u nFAULT48=%u seek_low_us=%u feed=0\r\n",
+    printf("[SINGLE_PREP] BOOT_V3 assume_initial_seal gpio24=%u nFAULT48=%u seek_low_us=%u feed=0\r\n",
            (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN), (unsigned)bk_gpio_get_input(TPH_MOT_nFA),
            (unsigned)SINGLE_BOOT_STEP_LOW_US);
     if (!single_pad_visit(0, SINGLE_BOOT_SPRAYS, scan_steps + SINGLE_SEAL_INSET + SINGLE_PAD_MARGIN,
