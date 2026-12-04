@@ -11,9 +11,9 @@ enum {
     SINGLE_OC3_RELEASE_LIMIT = 374,
     SINGLE_OC3_WINDOW = 128,
     SINGLE_PAD_MARGIN = 187,
-    SINGLE_BOOT_STEP_LOW_US = 250,
-    SINGLE_CARRIAGE_STEP_LOW_US = 200,
-    SINGLE_SEAL_HOLD_MS = 100,
+    SINGLE_BOOT_STEP_LOW_US = 500,
+    SINGLE_CARRIAGE_STEP_LOW_US = 300,
+    SINGLE_SEAL_HOLD_MS = 200,
     SINGLE_BOOT_TIMEOUT_US = 9000000,
     SINGLE_BOOT_MAX_FAULT_RESUMES = 4,
     SINGLE_BOOT_FAULT_MIN_GAP_STEPS = 256,
@@ -144,7 +144,7 @@ static bool single_flash_on_pad(unsigned rounds)
 {
     TphTestColumn_t full;
     memset(&full, 0xFF, sizeof(full));
-    tph_head_on_keep_boost();
+    tph_power_on();
 
     unsigned completed = 0;
     for (; completed < rounds; ++completed) {
@@ -193,7 +193,7 @@ static bool single_pad_visit(unsigned visit, unsigned rounds, unsigned min_seek,
 static bool single_print_prepare(unsigned scan_steps, const char **stage)
 {
     unsigned full_stroke;
-    printf("[SINGLE_PREP] BOOT_V7 assume_initial_seal gpio24=%u u4_nfault_monitor=%u seek_low_us=%u feed=0\r\n",
+    printf("[SINGLE_PREP] BOOT_V8 assume_initial_seal gpio24=%u u4_nfault_monitor=%u seek_low_us=%u feed=0\r\n",
            (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN), (unsigned)SINGLE_U4_NFAULT_MONITOR,
            (unsigned)SINGLE_BOOT_STEP_LOW_US);
     if (!single_pad_visit(0, SINGLE_BOOT_SPRAYS, scan_steps + SINGLE_SEAL_INSET + SINGLE_PAD_MARGIN,

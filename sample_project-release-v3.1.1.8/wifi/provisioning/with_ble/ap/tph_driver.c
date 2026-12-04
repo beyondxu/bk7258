@@ -1451,9 +1451,13 @@ void print_magenta_vs_yellow_demo(void) {
     if (!single_preload_paper()) goto stop;
 
     stage = "image_scan";
-    tph_head_on_keep_boost();
+    tph_power_on();
+    BLOCK_LOGI("IMAGE_SCAN_BEGIN columns=%u boost_en=%u vl_en=%u vp_en=%u rails_unmeasured\r\n",
+               (unsigned)TEST_COLUMNS, (unsigned)bk_gpio_get_output(PIN_VDD15V_EN),
+               (unsigned)bk_gpio_get_output(PIN_VL_ENABLE), (unsigned)bk_gpio_get_output(PIN_TPH_ENABLE));
     if (!sweep_color_blocks_line()) goto stop;
     tph_head_off_keep_boost();
+    BLOCK_LOGI("IMAGE_SCAN_DONE columns=%u head_OFF ink_unverified\r\n", (unsigned)TEST_COLUMNS);
     paper_advance_one_line(2920);
     unsigned sent;
     stage = "seal_return";
