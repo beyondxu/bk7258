@@ -118,7 +118,7 @@ CONFIG_ATE_CPU2_VALUE=0x4332
 #
 # Bk_ble
 #
-# CONFIG_BT is not set
+CONFIG_BT=y
 CONFIG_BLE=y
 # CONFIG_BLE_5_X is not set
 # CONFIG_BLE_4_2 is not set
