@@ -181,7 +181,7 @@ static bool single_pad_visit(unsigned visit, unsigned rounds, unsigned min_seek,
 static bool single_print_prepare(unsigned scan_steps, const char **stage)
 {
     unsigned full_stroke;
-    printf("[SINGLE_PREP] BOOT_V3 assume_initial_seal gpio24=%u nFAULT48=%u seek_low_us=%u feed=0\r\n",
+    printf("[SINGLE_PREP] BOOT_V4 assume_initial_seal gpio24=%u nFAULT48=%u seek_low_us=%u feed=0\r\n",
            (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN), (unsigned)bk_gpio_get_input(TPH_MOT_nFA),
            (unsigned)SINGLE_BOOT_STEP_LOW_US);
     if (!single_pad_visit(0, SINGLE_BOOT_SPRAYS, scan_steps + SINGLE_SEAL_INSET + SINGLE_PAD_MARGIN,
