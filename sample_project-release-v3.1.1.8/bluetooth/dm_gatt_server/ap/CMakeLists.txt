@@ -31,14 +31,9 @@ if (CONFIG_BT)
         app_bluetooth/gatt/printer/printer_page.c
                app_bluetooth/gatt/printer/hw_printer_stub.c
                app_bluetooth/gatt/printer/motor_sdk_driver.c
+                app_bluetooth/gatt/printer/tph_driver.c
 
 		)
-    if("$ENV{PRINTER_SINGLE_BK}" STREQUAL "1")
-        list(APPEND srcs app_bluetooth/gatt/printer/tph_single_bk.c)
-    else()
-        list(APPEND srcs app_bluetooth/gatt/printer/tph_driver.c)
-    endif()
-
 endif()
 
 

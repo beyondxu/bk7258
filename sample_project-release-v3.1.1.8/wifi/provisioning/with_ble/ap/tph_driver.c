@@ -2,7 +2,6 @@
 #include "motor_sdk_driver.h"
 #include <stdio.h>
 #include "modules/pm.h"
-#include <driver/aon_rtc.h>
 
 #include <stdlib.h>
 
@@ -1352,19 +1351,9 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         print_delay_us(delay);
     }
 
-    uint32_t first_column_cycles = 0;
-    uint32_t first_column_us = 0;
     for (uint32_t col = 0; col < 1180; col++) {
         generate_magenta_vs_yellow_blocks(col, &col_data);
-        if (col == 0) {
-            const uint64_t start_us = bk_aon_rtc_get_us();
-            const uint32_t start_cycles = DWT_CYCCNT;
-            tph_fire_one_column(&col_data);
-            first_column_cycles = DWT_CYCCNT - start_cycles;
-            first_column_us = (uint32_t)(bk_aon_rtc_get_us() - start_us);
-        } else {
-            tph_fire_one_column(&col_data);
-        }
+        tph_fire_one_column(&col_data);
 
         for (int m = 0; m < 6; m++) {
             GPIO_UP(TPH_MOT_STEP);
@@ -1381,9 +1370,6 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         GPIO_DOWN(TPH_MOT_STEP);
         print_delay_us(delay);
     }
-
-    printf("[TPH_DIAG] columns=1180 first_column_cycles=%lu first_column_us=%lu delay_assumes_mhz=480\r\n",
-           (unsigned long)first_column_cycles, (unsigned long)first_column_us);
 }
 
 // ============================================================================
@@ -1416,12 +1402,6 @@ void print_magenta_vs_yellow_demo(void) {
     GPIO_DOWN(PAPER_MOT_EN); 
 
     rtos_delay_milliseconds(10);
-
-    printf("[TPH_DIAG] v1 pad_registers boost13=0x%lx vl52=0x%lx vp51=0x%lx ce32=0x%lx s1_38=0x%lx d3_6=0x%lx d5_37=0x%lx rails_unmeasured\r\n",
-           (unsigned long)bk_gpio_get_value(PIN_VDD15V_EN), (unsigned long)bk_gpio_get_value(PIN_VL_ENABLE),
-           (unsigned long)bk_gpio_get_value(PIN_TPH_ENABLE), (unsigned long)bk_gpio_get_value(PIN_TPH_CE),
-           (unsigned long)bk_gpio_get_value(PIN_TPH_S1), (unsigned long)bk_gpio_get_value(PIN_TPH_D3),
-           (unsigned long)bk_gpio_get_value(PIN_TPH_D5));
 
     // 扫掠 4 行，打出两块矩形色块
     for (uint32_t row = 0; row < 1; row++) {

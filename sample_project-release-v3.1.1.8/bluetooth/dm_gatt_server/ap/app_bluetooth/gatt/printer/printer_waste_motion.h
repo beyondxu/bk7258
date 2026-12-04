@@ -191,23 +191,6 @@ static int printer_waste_return_to_print_left(void){
  * column count/deadline checks. Never do SPI while its SYNC is held LOW. */
 static int printer_waste_fire_profile(const uint8_t *row,unsigned prespray){
  if(!row||!s_waste_station_ready||!s_bidi_known||!s_bidi_right||s_bidi_at_wiper||s_bidi_right_offset!=(int32_t)(printer_buffered_optical_inset()+s_waste_pad_advance)||s_buf_active||s_buf_claimed||!motor_oc3_active())return -7;
-#if PRINTER_SINGLE_BK
- int result=-13;
- uint32_t column=0;
- if(tph_mcu_set_head_power(1)==BK_OK){
-  for(;column<PL_COLUMNS;++column){
-   if(!motor_oc3_active()||tph_fire_raw_column_bytes(row+column*PL_BYTES)!=BK_OK)break;
-   // The direct path completes each column before waiting for the next.
-   rtos_delay_milliseconds(1U);
-  }
-  result=column==PL_COLUMNS&&motor_oc3_active()?0:-13;
- }
- (void)tph_mcu_set_head_power(0);
- if(result)s_waste_station_ready=0U;
- os_printf("[BK_SINGLE_WASTE] prespray=%u columns=%lu/%u code=%d\r\n",
-           prespray,(unsigned long)column,PL_COLUMNS,result);
- return result;
-#else
  tph_line_ticket_t ticket={0};int result=-13;
  const char *stage="prepare";
  const uint32_t period_us=prespray?PL_PRESPRAY_PERIOD_US:PRINTER_WASTE_CLEAN_COLUMN_US;
@@ -263,7 +246,6 @@ stop:
            (unsigned long)ticket.token,(unsigned long)period_us,result);
  s_waste_station_ready=0U;
  return result;
-#endif
 }
 static int printer_waste_fire(const uint8_t *row){return printer_waste_fire_profile(row,0U);}
 static int printer_waste_fire_prespray(const uint8_t *row){return printer_waste_fire_profile(row,1U);}

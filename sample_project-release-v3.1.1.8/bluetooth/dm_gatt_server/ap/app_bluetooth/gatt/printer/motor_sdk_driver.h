@@ -1,6 +1,5 @@
 #ifndef MOTOR_SDK_DRIVER_H
 #define MOTOR_SDK_DRIVER_H
-#include "printer_board.h"
 
 #include <common/bk_include.h>
 #include <driver/gpio.h>

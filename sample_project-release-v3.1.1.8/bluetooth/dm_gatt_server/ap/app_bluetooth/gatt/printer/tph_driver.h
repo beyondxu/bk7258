@@ -1,6 +1,5 @@
 #ifndef TPH_DRIVER_H
 #define TPH_DRIVER_H
-#include "printer_board.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -63,8 +62,5 @@ bk_err_t tph_line_prepare(const uint8_t *columns,uint32_t period_us,tph_line_tic
 bk_err_t tph_line_prepare_prespray(const uint8_t *columns,uint32_t period_us,tph_line_ticket_t *ticket);
 bk_err_t tph_line_finish(const tph_line_ticket_t *ticket);
 bk_err_t tph_line_cancel(const tph_line_ticket_t *ticket);
-#if PRINTER_SINGLE_BK
-void tph_single_bk_abort(void);
-#endif
 #endif // TPH_DRIVER_H
 

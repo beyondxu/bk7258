@@ -614,7 +614,6 @@ void motor_all_power_up_and_enable(void) {
     rtos_delay_milliseconds(10);
 
     // ★ 关键加固：防止 GPIO_1 被重置，重新确认其为打火脉冲输出脚 ★
-#if !PRINTER_SINGLE_BK
     gpio_dev_unmap(PIN_BK_SYNC_OUT);
     gpio_config_t cfg = {
         .io_mode   = GPIO_OUTPUT_ENABLE,
@@ -623,7 +622,6 @@ void motor_all_power_up_and_enable(void) {
     };
     bk_gpio_set_config(PIN_BK_SYNC_OUT, &cfg);
     bk_gpio_set_output_high(PIN_BK_SYNC_OUT); // 平时保持高电平
-#endif
 }
 
 /**

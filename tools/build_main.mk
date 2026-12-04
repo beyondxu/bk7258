@@ -68,7 +68,7 @@ endif
 
 export ARMINO_SOC_NAME := $(ARMINO_SOC)
 
-export PROJECT_NAME := $(notdir $(PROJECT_DIR))$(PRINTER_BUILD_SUFFIX)
+export PROJECT_NAME := $(notdir $(PROJECT_DIR))
 ifdef BK_CONFIG_FILE
 export CONFIG_SUBTITUTE_FILE := $(BK_CONFIG_FILE).config
 export PROJECT_NAME := $(PROJECT_NAME)_$(BK_CONFIG_FILE)
@@ -177,8 +177,6 @@ build_prepare: $(auto_partition_out) print_partitions $(ram_regions_out)
 
 package_script := $(ARMINO_AVDK_DIR)/tools/build_tools/build_process/bk_build_package.py
 package_dir := $(PROJECT_BUILD_DIR)/package
-# Both printer variants deliver their named BIN beside the original dual-board BIN.
-printer_package_dir := $(dir $(PROJECT_BUILD_DIR))dm_gatt_server$(if $(BK_CONFIG_FILE),_$(BK_CONFIG_FILE))/package
 package_json := $(PARTITIONS_DIR)/bk_package.json
 build_summary := $(package_dir)/build_summary.txt
 package: $(package_script) $(ARMINO_SOC)_cp $(ARMINO_SOC)_ap
@@ -186,11 +184,6 @@ package: $(package_script) $(ARMINO_SOC)_cp $(ARMINO_SOC)_ap
 	@python3 $(package_script) $(PROJECT_BUILD_DIR) $(package_json) $(build_summary)
 ifneq ($(PRINT_SUMMARY), 0)
 	@cat $(build_summary)
-endif
-ifneq ($(PRINTER_FIRMWARE_NAME),)
-	@mkdir -p "$(printer_package_dir)"
-	@cp "$(package_dir)/all-app.bin" "$(printer_package_dir)/$(PRINTER_FIRMWARE_NAME)"
-	@echo "printer firmware: $(printer_package_dir)/$(PRINTER_FIRMWARE_NAME)"
 endif
 
 ap_doc:

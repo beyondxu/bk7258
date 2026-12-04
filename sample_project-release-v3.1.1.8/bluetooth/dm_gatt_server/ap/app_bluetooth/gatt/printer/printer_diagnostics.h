@@ -1,6 +1,5 @@
 #ifndef PRINTER_DIAGNOSTICS_H
 #define PRINTER_DIAGNOSTICS_H
-#include "printer_board.h"
 
 #ifndef PRINTER_USER_FEEDBACK
 #define PRINTER_USER_FEEDBACK 1
