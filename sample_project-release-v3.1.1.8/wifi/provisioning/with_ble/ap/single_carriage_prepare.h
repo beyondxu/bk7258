@@ -12,8 +12,6 @@ enum {
     SINGLE_OC3_WINDOW = 128,
     SINGLE_PAD_MARGIN = 187,
     SINGLE_BOOT_STEP_LOW_US = 500,
-    SINGLE_CARRIAGE_STEP_LOW_US = 300,
-    SINGLE_SEAL_HOLD_MS = 200,
     SINGLE_BOOT_TIMEOUT_US = 9000000,
     SINGLE_BOOT_MAX_FAULT_RESUMES = 4,
     SINGLE_BOOT_FAULT_MIN_GAP_STEPS = 256,
@@ -62,7 +60,7 @@ static bool single_move_carriage(unsigned steps, bool toward_pad, enum single_mo
 
     const bool boot_seek = mode == SINGLE_BOOT_FIND_PAD;
     const bool seeking = boot_seek || mode == SINGLE_FIND_PAD;
-    const unsigned cruise_low_us = boot_seek ? SINGLE_BOOT_STEP_LOW_US : SINGLE_CARRIAGE_STEP_LOW_US;
+    const unsigned cruise_low_us = boot_seek ? SINGLE_BOOT_STEP_LOW_US : 300U;
     const unsigned ramp_span_us = 1000U - cruise_low_us;
     const uint64_t timeout_us = boot_seek ? SINGLE_BOOT_TIMEOUT_US : SINGLE_MOVE_TIMEOUT_US;
     const uint64_t start_us = bk_aon_rtc_get_us();
@@ -70,7 +68,6 @@ static bool single_move_carriage(unsigned steps, bool toward_pad, enum single_mo
     bool released = mode != SINGLE_LEAVE_PAD;
     unsigned last_resume_step = 0;
     unsigned resumes = 0;
-    uint32_t last_step_us = 0, max_step_gap_us = 0;
     for (unsigned i = 0; i <= steps; ++i) {
         if (single_u4_fault_active()) {
             /* Pause with STEP low. Only the initial sensor-referenced seek may resume. */
@@ -94,13 +91,8 @@ static bool single_move_carriage(unsigned steps, bool toward_pad, enum single_mo
             if (single_u4_fault_active())
                 return single_move_stop("U4_NFAULT_REASSERTED", i, toward_pad, start_us);
         }
-        const uint64_t elapsed_us = bk_aon_rtc_get_us() - start_us;
-        if (elapsed_us > timeout_us) return single_move_stop("TIMEOUT", i, toward_pad, start_us);
-        if (i) {
-            const uint32_t gap_us = (uint32_t)elapsed_us - last_step_us;
-            if (gap_us > max_step_gap_us) max_step_gap_us = gap_us;
-        }
-        last_step_us = (uint32_t)elapsed_us;
+        if (bk_aon_rtc_get_us() - start_us > timeout_us)
+            return single_move_stop("TIMEOUT", i, toward_pad, start_us);
 
         bool on_pad = single_pad_active();
         if (seeking && on_pad) {
@@ -109,7 +101,7 @@ static bool single_move_carriage(unsigned steps, bool toward_pad, enum single_mo
             on_pad = single_pad_active();
             if (single_u4_fault_active())
                 return single_move_stop("U4_NFAULT_DURING_OC3_CONFIRM", i, toward_pad, start_us);
-            if (on_pad) break;
+            if (on_pad) return true;
         }
         if (released && on_pad) return single_move_stop("UNEXPECTED_OC3_LOW", i, toward_pad, start_us);
         if (!released) {
@@ -119,8 +111,7 @@ static bool single_move_carriage(unsigned steps, bool toward_pad, enum single_mo
         }
         if (i == steps) {
             if (seeking) return single_move_stop("OC3_NOT_FOUND", i, toward_pad, start_us);
-            if (!released) return false;
-            break;
+            return released;
         }
 
         unsigned low_us = cruise_low_us;
@@ -134,10 +125,7 @@ static bool single_move_carriage(unsigned steps, bool toward_pad, enum single_mo
         ++*sent;
         print_delay_us(low_us);
     }
-    printf("[SINGLE_PREP] MOVE_DONE toward_pad=%u steps=%u cruise_low_us=%u max_step_gap_us=%lu elapsed_us=%lu\r\n",
-           (unsigned)toward_pad, *sent, cruise_low_us, (unsigned long)max_step_gap_us,
-           (unsigned long)(bk_aon_rtc_get_us() - start_us));
-    return true;
+    return false;
 }
 
 static bool single_flash_on_pad(unsigned rounds)
@@ -183,20 +171,17 @@ static bool single_pad_visit(unsigned visit, unsigned rounds, unsigned min_seek,
 
     *stage = "return";
     unsigned sent;
-    const bool print_start = visit == SINGLE_PAGE_VISITS;
-    /* Start every seek at the seal. On the last visit shorten only the return. */
-    const unsigned return_steps = *measured - (print_start ? SINGLE_SEAL_INSET : 0U);
-    if (!single_move_carriage(return_steps, false, SINGLE_LEAVE_PAD, &sent)) return false;
+    if (!single_move_carriage(*measured, false, SINGLE_LEAVE_PAD, &sent)) return false;
     printf("[SINGLE_PREP] visit=%u return_steps=%u endpoint=%s head_OFF\r\n",
-           visit, sent, print_start ? "PRINT_START" : "SEAL");
-    if (!print_start) rtos_delay_milliseconds(SINGLE_SEAL_HOLD_MS);
+           visit, sent, visit == SINGLE_PAGE_VISITS ? "PRINT_START" : "SEAL");
+    if (visit != SINGLE_PAGE_VISITS) rtos_delay_milliseconds(200);
     return true;
 }
 
 static bool single_print_prepare(unsigned scan_steps, const char **stage)
 {
     unsigned full_stroke;
-    printf("[SINGLE_PREP] BOOT_V10 assume_initial_seal gpio24=%u u4_nfault_monitor=%u seek_low_us=%u feed=0\r\n",
+    printf("[SINGLE_PREP] BOOT_V5 assume_initial_seal gpio24=%u u4_nfault_monitor=%u seek_low_us=%u feed=0\r\n",
            (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN), (unsigned)SINGLE_U4_NFAULT_MONITOR,
            (unsigned)SINGLE_BOOT_STEP_LOW_US);
     if (!single_pad_visit(0, SINGLE_BOOT_SPRAYS, scan_steps + SINGLE_SEAL_INSET + SINGLE_PAD_MARGIN,
@@ -209,86 +194,33 @@ static bool single_print_prepare(unsigned scan_steps, const char **stage)
         !single_move_carriage(SINGLE_SHORT_STEPS, false, SINGLE_CLEAR_PATH, &sent)) return false;
     printf("[SINGLE_PREP] PAGE_SHORT_DONE steps_each=%u rounds=1 head_OFF\r\n", (unsigned)SINGLE_SHORT_STEPS);
 
-    const unsigned expected = full_stroke;
-    unsigned cap = expected + SINGLE_OC3_WINDOW;
-    if (cap > SINGLE_SEEK_LIMIT) cap = SINGLE_SEEK_LIMIT;
     for (unsigned visit = 1; visit <= SINGLE_PAGE_VISITS; ++visit) {
+        const bool last = visit == SINGLE_PAGE_VISITS;
+        *stage = "print_start_inset";
+        if (last && !single_move_carriage(SINGLE_SEAL_INSET, true, SINGLE_CLEAR_PATH, &sent)) return false;
+
+        unsigned expected = full_stroke - (last ? SINGLE_SEAL_INSET : 0);
+        unsigned cap = expected + SINGLE_OC3_WINDOW;
+        if (cap > SINGLE_SEEK_LIMIT) cap = SINGLE_SEEK_LIMIT;
         unsigned measured;
         if (!single_pad_visit(visit, SINGLE_PAGE_SPRAYS, expected - SINGLE_OC3_WINDOW, cap, &measured, stage)) return false;
     }
     return true;
 }
 
-static bool single_paper_stop(const char *reason, unsigned sent, uint64_t start_us)
-{
-    GPIO_UP(PAPER_MOT_EN);
-    printf("[SINGLE_PREP] PAPER_PRELOAD_STOP reason=%s steps=%u/%u nFAULT45=%u elapsed_us=%lu head_OFF\r\n",
-           reason, sent, (unsigned)SINGLE_PRELOAD_STEPS, (unsigned)bk_gpio_get_input(PAPER_MOT_nFA),
-           (unsigned long)(bk_aon_rtc_get_us() - start_us));
-    return false;
-}
-
 static bool single_preload_paper(void)
 {
-    /* Enable U5 only after U4 is parked and the head is off. */
-    GPIO_DOWN(PAPER_MOT_STEP);
     GPIO_DOWN(PAPER_MOT_DIR);
-    GPIO_UP(PAPER_MOT_MS1);
-    GPIO_UP(PAPER_MOT_MS2);
-    GPIO_UP(PAPER_MOT_MS3);
-    GPIO_UP(PAPER_MOT_SLEEP);
-    rtos_delay_milliseconds(5);
-    GPIO_UP(PAPER_MOT_RES);
-    rtos_delay_milliseconds(2);
-    GPIO_DOWN(PAPER_MOT_EN);
-    rtos_delay_milliseconds(10);
-
-    const unsigned ramp = 250, cruise_low_us = 550, ramp_span_us = 950;
-    const unsigned resume_limit = 2, resume_min_gap = 256;
-    printf("[SINGLE_PREP] PAPER_PRELOAD_BEGIN steps=%u dir=0 ms3_gpio=%u nFAULT45=%u cruise_low_us=%u head_OFF\r\n",
-           (unsigned)SINGLE_PRELOAD_STEPS, (unsigned)PAPER_MOT_MS3, (unsigned)bk_gpio_get_input(PAPER_MOT_nFA), cruise_low_us);
-
+    print_delay_us(20);
     const uint64_t start_us = bk_aon_rtc_get_us();
-    unsigned last_resume_step = 0, resumes = 0;
-    for (unsigned sent = 0; ; ++sent) {
-        if (bk_gpio_get_input(PAPER_MOT_nFA) == 0) {
-            if (!sent || sent == SINGLE_PRELOAD_STEPS)
-                return single_paper_stop("U5_NFAULT_AT_ENDPOINT", sent, start_us);
-
-            /* Hold STEP low, and only resume isolated pulses after a quiet interval. */
-            print_delay_us(80);
-            if (bk_gpio_get_input(PAPER_MOT_nFA) == 0)
-                return single_paper_stop("U5_NFAULT_HELD_LOW", sent, start_us);
-            if (resumes >= resume_limit || (resumes && sent - last_resume_step < resume_min_gap))
-                return single_paper_stop("U5_NFAULT_REPEATED", sent, start_us);
-            for (unsigned quiet = 0; quiet < SINGLE_NFAULT_STABLE_US; quiet += SINGLE_NFAULT_POLL_US) {
-                print_delay_us(SINGLE_NFAULT_POLL_US);
-                if (bk_gpio_get_input(PAPER_MOT_nFA) == 0)
-                    return single_paper_stop("U5_NFAULT_REASSERTED", sent, start_us);
-            }
-            last_resume_step = sent;
-            ++resumes;
-            printf("[SINGLE_PREP] U5_NFAULT_RESUME steps=%u count=%u stable_us=%u\r\n",
-                   sent, resumes, (unsigned)SINGLE_NFAULT_STABLE_US);
-            if (bk_gpio_get_input(PAPER_MOT_nFA) == 0)
-                return single_paper_stop("U5_NFAULT_REASSERTED", sent, start_us);
-        }
-        if (bk_aon_rtc_get_us() - start_us > 8000000U)
-            return single_paper_stop("TIMEOUT", sent, start_us);
-        if (sent == SINGLE_PRELOAD_STEPS) break;
-
-        const unsigned since_resume = sent - last_resume_step;
-        const unsigned remaining = SINGLE_PRELOAD_STEPS - 1 - sent;
-        const unsigned ramp_step = since_resume < remaining ? since_resume : remaining;
-        unsigned low_us = cruise_low_us;
-        if (ramp_step < ramp) low_us += ramp_span_us * (ramp - ramp_step) / ramp;
+    for (unsigned i = 0; i < SINGLE_PRELOAD_STEPS; ++i) {
+        if (bk_gpio_get_input(PAPER_MOT_nFA) == 0 || bk_aon_rtc_get_us() - start_us > 5000000U) return false;
         GPIO_UP(PAPER_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(PAPER_MOT_STEP);
-        print_delay_us(low_us);
+        print_delay_us(250);
     }
-    printf("[SINGLE_PREP] PAGE_PRELOAD_DONE steps=%u elapsed_us=%lu fault_resumes=%u head_OFF\r\n",
-           (unsigned)SINGLE_PRELOAD_STEPS, (unsigned long)(bk_aon_rtc_get_us() - start_us), resumes);
+    printf("[SINGLE_PREP] PAGE_PRELOAD_DONE steps=%u head_OFF\r\n", (unsigned)SINGLE_PRELOAD_STEPS);
     return true;
 }
 #endif

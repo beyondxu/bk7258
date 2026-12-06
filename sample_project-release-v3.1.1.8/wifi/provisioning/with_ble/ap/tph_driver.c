@@ -85,18 +85,16 @@ bk_err_t tph_gpio_init(void) {
     return BK_OK;
 }
 
-static void tph_head_on_keep_boost(void) {
-    GPIO_UP(PIN_VL_ENABLE);
-    rtos_delay_milliseconds(10);
-    GPIO_UP(PIN_TPH_ENABLE);
-    rtos_delay_milliseconds(10);
-}
-
 void tph_power_on(void) {
     TPH_LOGI("Enabling Power Rails...\r\n");
     bk_motor_boost_power(1);
-    rtos_delay_milliseconds(30);
-    tph_head_on_keep_boost();
+    rtos_delay_milliseconds(30); 
+
+    GPIO_UP(PIN_VL_ENABLE);
+    rtos_delay_milliseconds(10); 
+
+    GPIO_UP(PIN_TPH_ENABLE);
+    rtos_delay_milliseconds(10);
 }
 
 static void tph_head_off_keep_boost(void) {
@@ -1446,18 +1444,22 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(50); 
 
+    GPIO_UP(PAPER_MOT_MS1); GPIO_UP(PAPER_MOT_MS2); GPIO_UP(PAPER_MOT_MS3);
+    GPIO_UP(PAPER_MOT_SLEEP);
+    print_delay_us(100);
+    GPIO_UP(PAPER_MOT_RES);
+    GPIO_DOWN(PAPER_MOT_EN); 
+
+    rtos_delay_milliseconds(10);
+
     if (!single_print_prepare(TEST_SCAN_STEPS, &stage)) goto stop;
     stage = "paper_preload";
     if (!single_preload_paper()) goto stop;
 
     stage = "image_scan";
     tph_power_on();
-    BLOCK_LOGI("IMAGE_SCAN_BEGIN columns=%u boost_en=%u vl_en=%u vp_en=%u rails_unmeasured\r\n",
-               (unsigned)TEST_COLUMNS, (unsigned)bk_gpio_get_output(PIN_VDD15V_EN),
-               (unsigned)bk_gpio_get_output(PIN_VL_ENABLE), (unsigned)bk_gpio_get_output(PIN_TPH_ENABLE));
     if (!sweep_color_blocks_line()) goto stop;
     tph_head_off_keep_boost();
-    BLOCK_LOGI("IMAGE_SCAN_DONE columns=%u head_OFF ink_unverified\r\n", (unsigned)TEST_COLUMNS);
     paper_advance_one_line(2920);
     unsigned sent;
     stage = "seal_return";

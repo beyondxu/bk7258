@@ -52,7 +52,6 @@ static inline bool single_u4_fault_active(void)
 #define PAPER_MOT_DIR          GPIO_55
 #define PAPER_MOT_MS1          GPIO_46
 #define PAPER_MOT_MS2          GPIO_47
-/* Match the observed V5 test board while comparing the feed behavior. */
 #define PAPER_MOT_MS3          GPIO_16
 #define PAPER_MOT_RES          GPIO_53
 #define PAPER_MOT_SLEEP        GPIO_54
