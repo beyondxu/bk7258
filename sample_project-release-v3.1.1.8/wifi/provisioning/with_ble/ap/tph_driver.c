@@ -1227,7 +1227,8 @@ void test_step1_pure_magenta_heart(void) {
 // ============================================================================
 // ★ 100% 原厂逐点打火算法 (锁存顺序完全保持原样) ★
 // ============================================================================
-__IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
+static inline __attribute__((always_inline)) void fire_column(
+    const TphTestColumn_t *col_data, bool guard_cyan_pulses) {
 
     GPIO_UP(PIN_TPH_CE);
 
@@ -1262,19 +1263,25 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
 
             // 原厂锁存顺序：D1 -> D2 -> D3 -> D4 -> D5 -> D6
             if (c_e) {
+               uint32_t irq_state = 0;
+               if (guard_cyan_pulses) irq_state = rtos_disable_int();
                GPIO_UP(PIN_TPH_D1);
 			 
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D1);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
+               if (guard_cyan_pulses) rtos_enable_int(irq_state);
             } else GPIO_DOWN(PIN_TPH_D1);
 
             if (c_o) {
+               uint32_t irq_state = 0;
+               if (guard_cyan_pulses) irq_state = rtos_disable_int();
                GPIO_UP(PIN_TPH_D2);
 			  
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D2);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
+               if (guard_cyan_pulses) rtos_enable_int(irq_state);
             } else GPIO_DOWN(PIN_TPH_D2);
 
             if (m_e) {
@@ -1318,16 +1325,37 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
     GPIO_DOWN(PIN_TPH_CE);
 }
 
+__IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data)
+{
+    fire_column(col_data, false);
+}
+
+static __IRAM_SEC void tph_fire_one_column_guard_cyan(const TphTestColumn_t *col_data)
+{
+    fire_column(col_data, true);
+}
+
+
 enum {
     CYAN_TEST_SCAN_COLUMNS = 1180,
     CYAN_TEST_SQUARE_COLUMNS = 200,
-    CYAN_TEST_FIRST_COLUMN = (CYAN_TEST_SCAN_COLUMNS - CYAN_TEST_SQUARE_COLUMNS) / 2
+    CYAN_TEST_FIRST_COLUMN = 100,
+    CYAN_TEST_CELL_COLUMNS = 260,
+    CYAN_TEST_SQUARES = 4
 };
 
-static bool cyan_test_column_has_ink(uint32_t column)
+enum cyan_test_mode { CYAN_TEST_NORMAL, CYAN_TEST_GUARDED, CYAN_TEST_BLANK };
+
+static enum cyan_test_mode cyan_test_column_mode(uint32_t column)
 {
-    return column >= CYAN_TEST_FIRST_COLUMN &&
-           column < CYAN_TEST_FIRST_COLUMN + CYAN_TEST_SQUARE_COLUMNS;
+    if (column < CYAN_TEST_FIRST_COLUMN) return CYAN_TEST_BLANK;
+
+    const unsigned offset = column - CYAN_TEST_FIRST_COLUMN;
+    const unsigned square = offset / CYAN_TEST_CELL_COLUMNS;
+    if (square >= CYAN_TEST_SQUARES ||
+        offset % CYAN_TEST_CELL_COLUMNS >= CYAN_TEST_SQUARE_COLUMNS) return CYAN_TEST_BLANK;
+
+    return square == 1 || square == 2 ? CYAN_TEST_GUARDED : CYAN_TEST_NORMAL;
 }
 
 // 扫掠单行
@@ -1336,11 +1364,14 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
     TphTestColumn_t cyan = {0};
     memset(cyan.c_data, 0xFF, sizeof(cyan.c_data));
 
-    unsigned ink_columns = 0;
-    unsigned max_column = 0;
-    uint64_t total_cycles = 0;
-    uint32_t min_cycles = UINT32_MAX;
-    uint32_t max_cycles = 0;
+    struct {
+        unsigned columns;
+        uint64_t total_cycles;
+        uint32_t min_cycles, max_cycles;
+    } stats[CYAN_TEST_BLANK] = {
+        [CYAN_TEST_NORMAL] = {.min_cycles = UINT32_MAX},
+        [CYAN_TEST_GUARDED] = {.min_cycles = UINT32_MAX}
+    };
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
@@ -1354,19 +1385,19 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
     }
 
     for (uint32_t col = 0; col < CYAN_TEST_SCAN_COLUMNS; col++) {
-        const bool has_ink = cyan_test_column_has_ink(col);
-        const TphTestColumn_t *column = has_ink ? &cyan : &blank;
+        const enum cyan_test_mode mode = cyan_test_column_mode(col);
         const uint32_t start_cycles = DWT_CYCCNT;
-        tph_fire_one_column(column);
+        if (mode == CYAN_TEST_GUARDED) {
+            tph_fire_one_column_guard_cyan(&cyan);
+        } else {
+            tph_fire_one_column(mode == CYAN_TEST_NORMAL ? &cyan : &blank);
+        }
         const uint32_t cycles = DWT_CYCCNT - start_cycles;
-        if (has_ink) {
-            ++ink_columns;
-            total_cycles += cycles;
-            if (cycles < min_cycles) min_cycles = cycles;
-            if (cycles > max_cycles) {
-                max_cycles = cycles;
-                max_column = col - CYAN_TEST_FIRST_COLUMN + 1U;
-            }
+        if (mode != CYAN_TEST_BLANK) {
+            ++stats[mode].columns;
+            stats[mode].total_cycles += cycles;
+            if (cycles < stats[mode].min_cycles) stats[mode].min_cycles = cycles;
+            if (cycles > stats[mode].max_cycles) stats[mode].max_cycles = cycles;
         }
 
         for (int m = 0; m < 6; m++) {
@@ -1384,22 +1415,25 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         GPIO_DOWN(TPH_MOT_STEP);
         print_delay_us(delay);
     }
-    BLOCK_LOGI("CYAN_SQUARE_STATS columns=%u min_cycles=%lu avg_cycles=%lu max_cycles=%lu max_column=%u\r\n",
-               ink_columns, (unsigned long)(ink_columns ? min_cycles : 0U),
-               (unsigned long)(ink_columns ? total_cycles / ink_columns : 0U),
-               (unsigned long)max_cycles, max_column);
+    for (unsigned mode = 0; mode < CYAN_TEST_BLANK; ++mode) {
+        const unsigned count = stats[mode].columns;
+        BLOCK_LOGI("CYAN_IRQ_STATS mode=%s columns=%u min_cycles=%lu avg_cycles=%lu max_cycles=%lu\r\n",
+                   mode == CYAN_TEST_GUARDED ? "guarded" : "normal", count,
+                   (unsigned long)(count ? stats[mode].min_cycles : 0),
+                   (unsigned long)(count ? stats[mode].total_cycles / count : 0),
+                   (unsigned long)stats[mode].max_cycles);
+    }
 }
 
 // ============================================================================
-// 【测试入口】青色小方块
+// 【测试入口】青色喷射中断对照
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING CYAN SQUARE TEST    \r\n");
+    BLOCK_LOGI("   STARTING CYAN IRQ COMPARISON TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
-    BLOCK_LOGI("CYAN_SQUARE first_col=%u ink_cols=%u nozzles=200\r\n",
-               (unsigned)CYAN_TEST_FIRST_COLUMN, (unsigned)CYAN_TEST_SQUARE_COLUMNS);
+    BLOCK_LOGI("CYAN_IRQ_COMPARE order=NORMAL,GUARDED,GUARDED,NORMAL cols_per_square=200 nozzles=200\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1424,7 +1458,7 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    // 扫掠一次，打印一个青色方块
+    // 扫掠一次，打印四个青色方块
     for (uint32_t row = 0; row < 1; row++) {
         BLOCK_LOGI("Printing Block Pass %u/1...\r\n", row + 1);
 
