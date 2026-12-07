@@ -1317,7 +1317,7 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
     GPIO_DOWN(PIN_TPH_CE);
 }
 
-// 左品红 右黄色 纯色块点阵生成
+// 左黄色 右品红 纯色块点阵生成
 void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_col) {
     for (int i = 0; i < 25; i++) {
         out_col->c_data[i] = 0x00;
@@ -1326,11 +1326,11 @@ void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_co
     }
 
     if (col_idx < 590) {
-        // 左半边：纯品红 100% 全开
-        for (int i = 0; i < 25; i++) out_col->m_data[i] = 0xFF;
-    } else {
-        // 右半边：纯黄色 100% 全开
+        // 左半边：纯黄色 100% 全开
         for (int i = 0; i < 25; i++) out_col->y_data[i] = 0xFF;
+    } else {
+        // 右半边：纯品红 100% 全开
+        for (int i = 0; i < 25; i++) out_col->m_data[i] = 0xFF;
     }
 }
 
@@ -1373,11 +1373,11 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 }
 
 // ============================================================================
-// 【测试入口】左品红 右黄色 纯色块测试
+// 【测试入口】左黄色 右品红 纯色块测试
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING MAGENTA VS YELLOW COLOR BLOCK TEST    \r\n");
+    BLOCK_LOGI("   STARTING YELLOW VS MAGENTA COLOR BLOCK TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
     dwt_delay_init(); 
