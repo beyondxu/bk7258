@@ -1227,7 +1227,8 @@ void test_step1_pure_magenta_heart(void) {
 // ============================================================================
 // ★ 100% 原厂逐点打火算法 (锁存顺序完全保持原样) ★
 // ============================================================================
-__IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
+static inline __attribute__((always_inline)) void fire_column(
+    const TphTestColumn_t *col_data, bool write_inactive_d) {
 
     GPIO_UP(PIN_TPH_CE);
 
@@ -1267,7 +1268,7 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D1);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D1);
+            } else if (write_inactive_d) GPIO_DOWN(PIN_TPH_D1);
 
             if (c_o) {
                GPIO_UP(PIN_TPH_D2);
@@ -1275,7 +1276,7 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D2);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D2);
+            } else if (write_inactive_d) GPIO_DOWN(PIN_TPH_D2);
 
             if (m_e) {
                GPIO_UP(PIN_TPH_D3);
@@ -1283,7 +1284,7 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D3);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D3);
+            } else if (write_inactive_d) GPIO_DOWN(PIN_TPH_D3);
 
             if (m_o) {
                GPIO_UP(PIN_TPH_D4);
@@ -1291,7 +1292,7 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D4);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D4);
+            } else if (write_inactive_d) GPIO_DOWN(PIN_TPH_D4);
 
             if (y_e) {
                GPIO_UP(PIN_TPH_D5);
@@ -1299,7 +1300,7 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D5);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D5);
+            } else if (write_inactive_d) GPIO_DOWN(PIN_TPH_D5);
 
             if (y_o) {
                GPIO_UP(PIN_TPH_D6);
@@ -1307,7 +1308,7 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D6);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D6);
+            } else if (write_inactive_d) GPIO_DOWN(PIN_TPH_D6);
 			
         }
 		GPIO_DOWN(PIN_TPH_CE);
@@ -1318,26 +1319,47 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
     GPIO_DOWN(PIN_TPH_CE);
 }
 
+__IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data)
+{
+    fire_column(col_data, true);
+}
+
+/* GPIO initialization leaves D low, and each pulse restores its D pin low. */
+static __IRAM_SEC void tph_fire_one_column_active_d(const TphTestColumn_t *col_data)
+{
+    fire_column(col_data, false);
+}
+
+
 enum {
     CMY_TEST_COLUMNS = 1180,
-    CMY_TEST_MARGIN = 20,
-    CMY_TEST_CELL_COLUMNS = 190,
-    CMY_TEST_INK_COLUMNS = 165
+    CMY_TEST_MARGIN = 10,
+    CMY_TEST_CELL_COLUMNS = 116,
+    CMY_TEST_INK_COLUMNS = 96
 };
 
 enum cmy_test_ink { CMY_TEST_BLANK, CMY_TEST_C, CMY_TEST_M, CMY_TEST_Y, CMY_TEST_INK_COUNT };
 
-static const enum cmy_test_ink cmy_test_order[] = {
-    CMY_TEST_C, CMY_TEST_M, CMY_TEST_Y, CMY_TEST_Y, CMY_TEST_M, CMY_TEST_C
+struct cmy_test_panel {
+    enum cmy_test_ink ink;
+    bool active_d_only;
 };
 
-static enum cmy_test_ink cmy_test_ink_at(uint32_t column)
+static const struct cmy_test_panel cmy_test_order[] = {
+    {CMY_TEST_C, false}, {CMY_TEST_M, false}, {CMY_TEST_M, true},
+    {CMY_TEST_Y, false}, {CMY_TEST_Y, true},
+    {CMY_TEST_Y, true}, {CMY_TEST_Y, false},
+    {CMY_TEST_M, true}, {CMY_TEST_M, false}, {CMY_TEST_C, false}
+};
+
+static struct cmy_test_panel cmy_test_panel_at(uint32_t column)
 {
-    if (column < CMY_TEST_MARGIN) return CMY_TEST_BLANK;
+    const struct cmy_test_panel blank = {CMY_TEST_BLANK, false};
+    if (column < CMY_TEST_MARGIN) return blank;
     const unsigned offset = column - CMY_TEST_MARGIN;
     const unsigned cell = offset / CMY_TEST_CELL_COLUMNS;
     if (cell >= sizeof(cmy_test_order) / sizeof(cmy_test_order[0]) ||
-        offset % CMY_TEST_CELL_COLUMNS >= CMY_TEST_INK_COLUMNS) return CMY_TEST_BLANK;
+        offset % CMY_TEST_CELL_COLUMNS >= CMY_TEST_INK_COLUMNS) return blank;
     return cmy_test_order[cell];
 }
 
@@ -1360,7 +1382,12 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
     }
 
     for (uint32_t col = 0; col < CMY_TEST_COLUMNS; col++) {
-        tph_fire_one_column(&columns[cmy_test_ink_at(col)]);
+        const struct cmy_test_panel panel = cmy_test_panel_at(col);
+        if (panel.active_d_only) {
+            tph_fire_one_column_active_d(&columns[panel.ink]);
+        } else {
+            tph_fire_one_column(&columns[panel.ink]);
+        }
 
         for (int m = 0; m < 6; m++) {
             GPIO_UP(TPH_MOT_STEP);
@@ -1384,10 +1411,10 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING CMY ROW COMPARISON TEST    \r\n");
+    BLOCK_LOGI("   STARTING CMY INACTIVE D WRITE TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
-    BLOCK_LOGI("CMY_ROW_COMPARE order=C,M,Y,Y,M,C nozzles_per_ink=200\r\n");
+    BLOCK_LOGI("CMY_D_WRITE order=C,M,M*,Y,Y*,Y*,Y,M*,M,C star=skip_inactive_D nozzles_per_ink=200\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1412,7 +1439,7 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    // 扫掠一次，打印三色各两块
+    // 扫掠一次，打印十格对照
     for (uint32_t row = 0; row < 1; row++) {
         BLOCK_LOGI("Printing Block Pass %u/1...\r\n", row + 1);
 
