@@ -4,6 +4,8 @@
 #include "modules/pm.h"
 
 #include <stdlib.h>
+#include <string.h>
+#include <driver/aon_rtc.h>
 
 #define TPH_LOGI(...) printf("[TPH_INFO] " __VA_ARGS__)
 #define TPH_LOGE(...) printf("[TPH_ERR]  " __VA_ARGS__)
@@ -83,25 +85,29 @@ bk_err_t tph_gpio_init(void) {
     return BK_OK;
 }
 
-void tph_power_on(void) {
-    TPH_LOGI("Enabling Power Rails...\r\n");
-    bk_motor_boost_power(1);
-    rtos_delay_milliseconds(30); 
+/* This branch verifies the grouped GPIO sequence with both head rails off. */
+static bool tph_logic_ready;
+static uint32_t tph_last_stop_cycles;
+static void tph_reset_idle(void);
 
-    GPIO_UP(PIN_VL_ENABLE);
-    rtos_delay_milliseconds(10); 
-
-    GPIO_UP(PIN_TPH_ENABLE);
-    rtos_delay_milliseconds(10);
+void tph_power_on(void)
+{
+    GPIO_DOWN(PIN_TPH_ENABLE);
+    GPIO_DOWN(PIN_VL_ENABLE);
+    GPIO_UP(PIN_TPH_CE);
+    tph_reset_idle();
+    tph_last_stop_cycles = DWT_CYCCNT;
+    tph_logic_ready = true;
 }
 
-void tph_power_off(void) {
+void tph_power_off(void)
+{
+    tph_logic_ready = false;
     GPIO_DOWN(PIN_TPH_CE);
     GPIO_DOWN(PIN_TPH_ENABLE);
     GPIO_DOWN(PIN_VL_ENABLE);
-    rtos_delay_milliseconds(5);
-    bk_motor_boost_power(0);
 }
+
 /**
  * @brief 【生产级/普适性】M0333N 喷头单列打火驱动函数
  * @note  直接从 col_data 中读取任意图像点阵，零临时内存占用，速度极快
@@ -1226,202 +1232,141 @@ void test_step1_pure_magenta_heart(void) {
 // ============================================================================
 // ★ 100% 原厂逐点打火算法 (锁存顺序完全保持原样) ★
 // ============================================================================
-__IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
+enum {
+    TPH_SECTION_COUNT = 4,
+    TPH_STOP_GROUP = TPH_ADDR_COUNT,
+    TPH_GROUPS = TPH_STOP_GROUP + 1,
+    TPH_S_NOMINAL_CYCLES = 192, /* 0.4 us at 480 MHz. */
+    TPH_S_MIN_CYCLES = 183,     /* 0.38 us, rounded up. */
+    TPH_FIRE_MAX_CYCLES = 1056  /* 2.2 us. */
+};
 
-    GPIO_UP(PIN_TPH_CE);
+typedef struct {
+    uint8_t address;
+    uint8_t data[TPH_SECTION_COUNT];
+} TphAddressGroup;
 
-    for (uint8_t addr = 0; addr < 25; addr++) {
-		GPIO_UP(PIN_TPH_CE);
-
-        // A. 建立地址 A1-A7
-        uint8_t addr_val = TPH_ADDR_TABLE[addr];
-        for (int a = 0; a < 7; a++) {
-            if ((addr_val >> a) & 0x01) GPIO_UP(a_pins[a]);
-            else GPIO_DOWN(a_pins[a]);
+static void tph_prepare_groups(const TphTestColumn_t *column, TphAddressGroup groups[TPH_GROUPS])
+{
+    for (unsigned addr = 0; addr < TPH_ADDR_COUNT; ++addr) {
+        groups[addr].address = TPH_ADDR_TABLE[addr];
+        for (unsigned section = 0; section < TPH_SECTION_COUNT; ++section) {
+            const unsigned bit = 2 * (section * TPH_ADDR_COUNT + addr);
+            const unsigned byte = bit / 8;
+            const unsigned shift = bit % 8;
+            const unsigned c = (column->c_data[byte] >> shift) & 3U;
+            const unsigned m = (column->m_data[byte] >> shift) & 3U;
+            const unsigned y = (column->y_data[byte] >> shift) & 3U;
+            groups[addr].data[section] = c | (m << 2) | (y << 4);
         }
-
-        // B. 依次对 S1, S2, S3, S4 逐点装载数据
-        for (uint8_t section = 0; section < 4; section++) {
-            
-            uint32_t nozzle_base = (section * 25) + addr;
-
-            uint32_t y_idx_e = 2 * nozzle_base;
-            uint32_t y_idx_o = 2 * nozzle_base + 1;
-            uint32_t m_idx_e = 2 * nozzle_base;
-            uint32_t m_idx_o = 2 * nozzle_base + 1;
-            uint32_t c_idx_e = 2 * nozzle_base;
-            uint32_t c_idx_o = 2 * nozzle_base + 1;
-
-            uint8_t c_e = (col_data->c_data[c_idx_e / 8] >> (c_idx_e % 8)) & 0x01;
-            uint8_t c_o = (col_data->c_data[c_idx_o / 8] >> (c_idx_o % 8)) & 0x01;
-            uint8_t m_e = (col_data->m_data[m_idx_e / 8] >> (m_idx_e % 8)) & 0x01;
-            uint8_t m_o = (col_data->m_data[m_idx_o / 8] >> (m_idx_o % 8)) & 0x01;
-            uint8_t y_e = (col_data->y_data[y_idx_e / 8] >> (y_idx_e % 8)) & 0x01;
-            uint8_t y_o = (col_data->y_data[y_idx_o / 8] >> (y_idx_o % 8)) & 0x01;
-
-            // 原厂锁存顺序：D1 -> D2 -> D3 -> D4 -> D5 -> D6
-            if (c_e) {
-               GPIO_UP(PIN_TPH_D1);
-			 
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
-               GPIO_DOWN(PIN_TPH_D1);     print_delay_us(1);
-               GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D1);
-
-            if (c_o) {
-               GPIO_UP(PIN_TPH_D2);
-			  
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
-               GPIO_DOWN(PIN_TPH_D2);     print_delay_us(1);
-               GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D2);
-
-            if (m_e) {
-               GPIO_UP(PIN_TPH_D3);
-			   
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
-               GPIO_DOWN(PIN_TPH_D3);     print_delay_us(1);
-               GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D3);
-
-            if (m_o) {
-               GPIO_UP(PIN_TPH_D4);
-			  
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
-               GPIO_DOWN(PIN_TPH_D4);     print_delay_us(1);
-               GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D4);
-
-            if (y_e) {
-               GPIO_UP(PIN_TPH_D5);
-			   
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
-               GPIO_DOWN(PIN_TPH_D5);     print_delay_us(1);
-               GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D5);
-
-            if (y_o) {
-               GPIO_UP(PIN_TPH_D6);
-			  
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
-               GPIO_DOWN(PIN_TPH_D6);     print_delay_us(1);
-               GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D6);
-			
-        }
-		GPIO_DOWN(PIN_TPH_CE);
-
-        print_delay_us(20); 
     }
-
-    GPIO_DOWN(PIN_TPH_CE);
+    groups[TPH_STOP_GROUP] = (TphAddressGroup){.address = TPH_ADDR_TABLE[TPH_ADDR_COUNT - 1]};
 }
 
-// 左品红 右黄色 纯色块点阵生成
-void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_col) {
-    for (int i = 0; i < 25; i++) {
-        out_col->c_data[i] = 0x00;
-        out_col->m_data[i] = 0x00;
-        out_col->y_data[i] = 0x00;
-    }
-
-    if (col_idx < 590) {
-        // 左半边：纯品红 100% 全开
-        for (int i = 0; i < 25; i++) out_col->m_data[i] = 0xFF;
-    } else {
-        // 右半边：纯黄色 100% 全开
-        for (int i = 0; i < 25; i++) out_col->y_data[i] = 0xFF;
+static inline __attribute__((always_inline)) void tph_write_changed(
+    const gpio_id_t *pins, unsigned count, unsigned previous, unsigned next)
+{
+    // On BK7258 each pin is a separate register. Skip pins already at the target level.
+    for (unsigned i = 0, changed = previous ^ next; changed && i < count; ++i, changed >>= 1) {
+        if (changed & 1U) {
+            if (next & (1U << i)) GPIO_UP(pins[i]);
+            else GPIO_DOWN(pins[i]);
+        }
     }
 }
 
-
-
-// 扫掠单行
-static void sweep_color_blocks_line(uint32_t row_idx) {
-    TphTestColumn_t col_data;
-
-    GPIO_UP(TPH_MOT_DIR);
-    print_delay_us(20);
-
-    for (int step = 0; step < 200; step++) {
-        uint32_t delay = 1000 - ((1000 - 300) * step / 200);
-        GPIO_UP(TPH_MOT_STEP);
-        print_delay_us(4);
-        GPIO_DOWN(TPH_MOT_STEP);
-        print_delay_us(delay);
-    }
-
-    for (uint32_t col = 0; col < 1180; col++) {
-        generate_magenta_vs_yellow_blocks(col, &col_data);
-        tph_fire_one_column(&col_data);
-
-        for (int m = 0; m < 6; m++) {
-            GPIO_UP(TPH_MOT_STEP);
-            print_delay_us(4);
-            GPIO_DOWN(TPH_MOT_STEP);
-            print_delay_us(300); 
-        }
-    }
-
-    for (int step = 0; step < 200; step++) {
-        uint32_t delay = 300 + ((1000 - 300) * step / 200);
-        GPIO_UP(TPH_MOT_STEP);
-        print_delay_us(4);
-        GPIO_DOWN(TPH_MOT_STEP);
-        print_delay_us(delay);
-    }
+static inline __attribute__((always_inline)) uint32_t tph_sample_section(gpio_id_t pin)
+{
+    GPIO_DOWN(pin);
+    const uint32_t fall = DWT_CYCCNT;
+    while ((uint32_t)(DWT_CYCCNT - fall) < TPH_S_NOMINAL_CYCLES) {}
+    GPIO_UP(pin);
+    return fall;
 }
 
-// ============================================================================
-// 【测试入口】左品红 右黄色 纯色块测试
-// ============================================================================
-void print_magenta_vs_yellow_demo(void) {
-    BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING MAGENTA VS YELLOW COLOR BLOCK TEST    \r\n");
-    BLOCK_LOGI("==================================================\r\n");
+static void tph_reset_idle(void)
+{
+    for (unsigned i = 0; i < 7; ++i) GPIO_DOWN(a_pins[i]);
+    for (unsigned i = 0; i < 6; ++i) GPIO_DOWN(d_pins[i]);
+    for (unsigned i = 0; i < TPH_SECTION_COUNT; ++i) tph_sample_section(s_pins[i]);
+}
 
-    dwt_delay_init(); 
+__IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data)
+{
+    if (!tph_logic_ready || !col_data) return;
+
+    TphAddressGroup groups[TPH_GROUPS];
+    uint32_t s_fall[TPH_GROUPS][TPH_SECTION_COUNT];
+    tph_prepare_groups(col_data, groups);
+    while ((uint32_t)(DWT_CYCCNT - tph_last_stop_cycles) < 60U * 480U) {}
+
+    const uint32_t irq = rtos_disable_int();
+    unsigned address = 0;
+    unsigned data = 0;
+    for (unsigned group = 0; group < TPH_GROUPS; ++group) {
+        tph_write_changed(a_pins, 7, address, groups[group].address);
+        address = groups[group].address;
+        for (unsigned section = 0; section < TPH_SECTION_COUNT; ++section) {
+            const unsigned next = groups[group].data[section];
+            tph_write_changed(d_pins, 6, data, next);
+            data = next;
+            s_fall[group][section] = tph_sample_section(s_pins[section]);
+        }
+    }
+    tph_reset_idle();
+    tph_last_stop_cycles = DWT_CYCCNT;
+    rtos_enable_int(irq);
+
+    uint32_t min_cycles = UINT32_MAX, max_cycles = 0;
+    unsigned missed = 0;
+    for (unsigned group = 1; group < TPH_GROUPS; ++group) {
+        for (unsigned section = 0; section < TPH_SECTION_COUNT; ++section) {
+            const uint32_t cycles = s_fall[group][section] - s_fall[group - 1][section];
+            if (cycles < min_cycles) min_cycles = cycles;
+            if (cycles > max_cycles) max_cycles = cycles;
+            if (cycles > TPH_FIRE_MAX_CYCLES) ++missed;
+        }
+    }
+    BLOCK_LOGI("HC32_COLUMN same_s_cycles_min=%lu max=%lu fire_limit_cycles=%u over_limit=%u vp=OFF\r\n",
+               (unsigned long)min_cycles, (unsigned long)max_cycles,
+               (unsigned)TPH_FIRE_MAX_CYCLES, missed);
+}
+
+/* Exercise a printable full-cyan column and a pattern that toggles all six
+ * data pins between adjacent S samples. Head rails remain disabled. */
+void print_magenta_vs_yellow_demo(void)
+{
+    dwt_delay_init();
     tph_gpio_init();
-    bk_motor_gpio_config_init();
+    const uint64_t clock_start_us = bk_aon_rtc_get_us();
+    const uint32_t clock_start_cycles = DWT_CYCCNT;
+    print_delay_us(4000);
+    const uint32_t clock_cycles = DWT_CYCCNT - clock_start_cycles;
+    const uint64_t clock_elapsed_us = bk_aon_rtc_get_us() - clock_start_us;
+    BLOCK_LOGI("HC32_COLUMN_CLOCK rtc_us=%lu dwt_cycles=%lu\r\n",
+               (unsigned long)clock_elapsed_us, (unsigned long)clock_cycles);
 
-    tph_power_on(); 
-    rtos_delay_milliseconds(100); 
+    tph_power_on();
 
-    GPIO_UP(TPH_MOT_MS1); GPIO_UP(TPH_MOT_MS2); GPIO_UP(TPH_MOT_MS3);
-    GPIO_UP(TPH_MOT_SLEEP);
-    print_delay_us(100);
-    GPIO_UP(TPH_MOT_RES);
-    GPIO_DOWN(TPH_MOT_EN); 
+    TphTestColumn_t column = {0};
+    memset(column.c_data, 0xFF, sizeof(column.c_data));
+    BLOCK_LOGI("HC32_COLUMN_PROBE cyan vp=OFF clock_assumed_mhz=480 nominal_s_cycles=%u min_s_cycles=%u\r\n",
+               (unsigned)TPH_S_NOMINAL_CYCLES, (unsigned)TPH_S_MIN_CYCLES);
+    tph_fire_one_column(&column);
 
-    rtos_delay_milliseconds(50); 
-
-    GPIO_UP(PAPER_MOT_MS1); GPIO_UP(PAPER_MOT_MS2); GPIO_UP(PAPER_MOT_MS3);
-    GPIO_UP(PAPER_MOT_SLEEP);
-    print_delay_us(100);
-    GPIO_UP(PAPER_MOT_RES);
-    GPIO_DOWN(PAPER_MOT_EN); 
-
-    rtos_delay_milliseconds(10);
-
-    // 扫掠 4 行，打出两块矩形色块
-    for (uint32_t row = 0; row < 1; row++) {
-        BLOCK_LOGI("Printing Block Pass %d/4...\r\n", row + 1);
-
-        sweep_color_blocks_line(row);
-
-        paper_advance_one_line(2920); 
-
-        carriage_return_50mm_home_icon();
+    const unsigned active_sections[] = {0, 2};
+    memset(&column, 0, sizeof(column));
+    for (unsigned i = 0; i < sizeof(active_sections) / sizeof(active_sections[0]); ++i) {
+        const unsigned section = active_sections[i];
+        for (unsigned bit = 2 * section * TPH_ADDR_COUNT;
+             bit < 2 * (section + 1) * TPH_ADDR_COUNT; ++bit) {
+            const unsigned mask = 1U << (bit % 8);
+            column.c_data[bit / 8] |= mask;
+            column.m_data[bit / 8] |= mask;
+            column.y_data[bit / 8] |= mask;
+        }
     }
-
-    paper_advance_one_line(5000); 
-
-    GPIO_UP(TPH_MOT_EN);   GPIO_DOWN(TPH_MOT_SLEEP);
-    GPIO_UP(PAPER_MOT_EN); GPIO_DOWN(PAPER_MOT_SLEEP);
+    BLOCK_LOGI("HC32_COLUMN_PROBE toggle_all_d vp=OFF\r\n");
+    tph_fire_one_column(&column);
     tph_power_off();
-
-    BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("      COLOR BLOCK TEST PRINTED COMPLETED!         \r\n");
-    BLOCK_LOGI("==================================================\r\n");
 }
-
