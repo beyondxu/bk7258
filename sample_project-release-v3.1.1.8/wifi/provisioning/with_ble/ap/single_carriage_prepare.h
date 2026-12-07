@@ -1,13 +1,14 @@
 #ifndef SINGLE_CARRIAGE_PREPARE_H
 #define SINGLE_CARRIAGE_PREPARE_H
 
-/* Single-BK board. Direction and microstep pins match the existing print demo.
- * The boot seek measures the stroke from the initial seal position. */
+/* Single-BK board. Direction and microstep pins match the existing print demo. */
 enum {
     SINGLE_OC3_PIN = GPIO_24,
     SINGLE_SHORT_STEPS = 3740,
     SINGLE_SEAL_INSET = 935,
     SINGLE_SEEK_LIMIT = 11315,
+    /* Calibrated pad-to-seal distance. V5 measured 11040–11046 on this board. */
+    SINGLE_CALIBRATED_STROKE = 11034,
     SINGLE_OC3_RELEASE_LIMIT = 374,
     SINGLE_OC3_WINDOW = 128,
     SINGLE_PAD_MARGIN = 187,
@@ -161,8 +162,30 @@ static bool single_pad_visit(unsigned visit, unsigned rounds, unsigned min_seek,
            visit, *measured, min_seek, max_seek, (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN));
     if (!found) return false;
     if (*measured < min_seek) {
-        printf("[SINGLE_PREP] MOTION_STOP reason=OC3_BEFORE_WINDOW steps=%u min=%u\r\n", *measured, min_seek);
-        return false;
+        if (visit != 0 || *measured == 0 || SINGLE_CALIBRATED_STROKE < min_seek) {
+            printf("[SINGLE_PREP] MOTION_STOP reason=OC3_BEFORE_WINDOW steps=%u min=%u\r\n", *measured, min_seek);
+            return false;
+        }
+
+        /* Reacquire OC3 from its released side before using it as the origin.
+         * The first seek distance may describe an interrupted starting position. */
+        *stage = "boot_oc3_recheck";
+        unsigned backed_off;
+        unsigned edge_steps;
+        const unsigned backoff = SINGLE_OC3_RELEASE_LIMIT;
+        printf("[SINGLE_PREP] BOOT_OC3_RECHECK early_steps=%u min=%u backoff=%u\r\n",
+               *measured, min_seek, backoff);
+        if (!single_move_carriage(backoff, false, SINGLE_LEAVE_PAD, &backed_off) ||
+            !single_move_carriage(backoff + SINGLE_OC3_WINDOW, true, SINGLE_BOOT_FIND_PAD, &edge_steps))
+            return false;
+        if (edge_steps < backoff - SINGLE_OC3_WINDOW) {
+            printf("[SINGLE_PREP] MOTION_STOP reason=OC3_RECHECK_BEFORE_WINDOW steps=%u min=%u\r\n",
+                   edge_steps, backoff - SINGLE_OC3_WINDOW);
+            return false;
+        }
+        *measured = SINGLE_CALIBRATED_STROKE;
+        printf("[SINGLE_PREP] BOOT_OC3_RECOVERED edge_steps=%u seal_return_steps=%u\r\n",
+               edge_steps, *measured);
     }
 
     rtos_delay_milliseconds(20);
@@ -181,7 +204,7 @@ static bool single_pad_visit(unsigned visit, unsigned rounds, unsigned min_seek,
 static bool single_print_prepare(unsigned scan_steps, const char **stage)
 {
     unsigned full_stroke;
-    printf("[SINGLE_PREP] BOOT_V5 assume_initial_seal gpio24=%u u4_nfault_monitor=%u seek_low_us=%u feed=0\r\n",
+    printf("[SINGLE_PREP] BOOT_V5_OC3 gpio24=%u u4_nfault_monitor=%u seek_low_us=%u feed=0\r\n",
            (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN), (unsigned)SINGLE_U4_NFAULT_MONITOR,
            (unsigned)SINGLE_BOOT_STEP_LOW_US);
     if (!single_pad_visit(0, SINGLE_BOOT_SPRAYS, scan_steps + SINGLE_SEAL_INSET + SINGLE_PAD_MARGIN,
