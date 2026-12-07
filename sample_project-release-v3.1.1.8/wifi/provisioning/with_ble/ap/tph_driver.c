@@ -4,6 +4,7 @@
 #include "modules/pm.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #define TPH_LOGI(...) printf("[TPH_INFO] " __VA_ARGS__)
 #define TPH_LOGE(...) printf("[TPH_ERR]  " __VA_ARGS__)
@@ -1317,28 +1318,29 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
     GPIO_DOWN(PIN_TPH_CE);
 }
 
-// 左品红 右黄色 纯色块点阵生成
-void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_col) {
-    for (int i = 0; i < 25; i++) {
-        out_col->c_data[i] = 0x00;
-        out_col->m_data[i] = 0x00;
-        out_col->y_data[i] = 0x00;
-    }
+enum {
+    CYAN_TEST_SCAN_COLUMNS = 1180,
+    CYAN_TEST_SQUARE_COLUMNS = 200,
+    CYAN_TEST_FIRST_COLUMN = (CYAN_TEST_SCAN_COLUMNS - CYAN_TEST_SQUARE_COLUMNS) / 2
+};
 
-    if (col_idx < 590) {
-        // 左半边：纯品红 100% 全开
-        for (int i = 0; i < 25; i++) out_col->m_data[i] = 0xFF;
-    } else {
-        // 右半边：纯黄色 100% 全开
-        for (int i = 0; i < 25; i++) out_col->y_data[i] = 0xFF;
-    }
+static bool cyan_test_column_has_ink(uint32_t column)
+{
+    return column >= CYAN_TEST_FIRST_COLUMN &&
+           column < CYAN_TEST_FIRST_COLUMN + CYAN_TEST_SQUARE_COLUMNS;
 }
-
-
 
 // 扫掠单行
 static void sweep_color_blocks_line(uint32_t row_idx) {
-    TphTestColumn_t col_data;
+    const TphTestColumn_t blank = {0};
+    TphTestColumn_t cyan = {0};
+    memset(cyan.c_data, 0xFF, sizeof(cyan.c_data));
+
+    unsigned ink_columns = 0;
+    unsigned max_column = 0;
+    uint64_t total_cycles = 0;
+    uint32_t min_cycles = UINT32_MAX;
+    uint32_t max_cycles = 0;
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
@@ -1351,9 +1353,21 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < 1180; col++) {
-        generate_magenta_vs_yellow_blocks(col, &col_data);
-        tph_fire_one_column(&col_data);
+    for (uint32_t col = 0; col < CYAN_TEST_SCAN_COLUMNS; col++) {
+        const bool has_ink = cyan_test_column_has_ink(col);
+        const TphTestColumn_t *column = has_ink ? &cyan : &blank;
+        const uint32_t start_cycles = DWT_CYCCNT;
+        tph_fire_one_column(column);
+        const uint32_t cycles = DWT_CYCCNT - start_cycles;
+        if (has_ink) {
+            ++ink_columns;
+            total_cycles += cycles;
+            if (cycles < min_cycles) min_cycles = cycles;
+            if (cycles > max_cycles) {
+                max_cycles = cycles;
+                max_column = col - CYAN_TEST_FIRST_COLUMN + 1U;
+            }
+        }
 
         for (int m = 0; m < 6; m++) {
             GPIO_UP(TPH_MOT_STEP);
@@ -1370,15 +1384,22 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         GPIO_DOWN(TPH_MOT_STEP);
         print_delay_us(delay);
     }
+    BLOCK_LOGI("CYAN_SQUARE_STATS columns=%u min_cycles=%lu avg_cycles=%lu max_cycles=%lu max_column=%u\r\n",
+               ink_columns, (unsigned long)(ink_columns ? min_cycles : 0U),
+               (unsigned long)(ink_columns ? total_cycles / ink_columns : 0U),
+               (unsigned long)max_cycles, max_column);
 }
 
 // ============================================================================
-// 【测试入口】左品红 右黄色 纯色块测试
+// 【测试入口】青色小方块
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING MAGENTA VS YELLOW COLOR BLOCK TEST    \r\n");
+    BLOCK_LOGI("   STARTING CYAN SQUARE TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
+
+    BLOCK_LOGI("CYAN_SQUARE first_col=%u ink_cols=%u nozzles=200\r\n",
+               (unsigned)CYAN_TEST_FIRST_COLUMN, (unsigned)CYAN_TEST_SQUARE_COLUMNS);
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1403,9 +1424,9 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    // 扫掠 4 行，打出两块矩形色块
+    // 扫掠一次，打印一个青色方块
     for (uint32_t row = 0; row < 1; row++) {
-        BLOCK_LOGI("Printing Block Pass %d/4...\r\n", row + 1);
+        BLOCK_LOGI("Printing Block Pass %u/1...\r\n", row + 1);
 
         sweep_color_blocks_line(row);
 
