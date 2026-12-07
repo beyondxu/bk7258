@@ -4,6 +4,8 @@
 #include "modules/pm.h"
 
 #include <stdlib.h>
+#include <string.h>
+#include <driver/aon_rtc.h>
 
 #define TPH_LOGI(...) printf("[TPH_INFO] " __VA_ARGS__)
 #define TPH_LOGE(...) printf("[TPH_ERR]  " __VA_ARGS__)
@@ -1317,24 +1319,35 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
     GPIO_DOWN(PIN_TPH_CE);
 }
 
-// 左品红 右黄色 纯色块点阵生成
-void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_col) {
-    for (int i = 0; i < 25; i++) {
-        out_col->c_data[i] = 0x00;
-        out_col->m_data[i] = 0x00;
-        out_col->y_data[i] = 0x00;
-    }
+enum {
+    NOZZLE_MAP_COLUMNS = 1180,
+    NOZZLE_MAP_MARGIN = 10,
+    NOZZLE_MAP_CELL_COLUMNS = 116,
+    NOZZLE_MAP_INK_COLUMNS = 96,
+    NOZZLE_MAP_ADDRESS_GROUPS = 5,
+    NOZZLE_MAP_CHANNELS = 2
+};
 
-    if (col_idx < 590) {
-        // 左半边：纯品红 100% 全开
-        for (int i = 0; i < 25; i++) out_col->m_data[i] = 0xFF;
-    } else {
-        // 右半边：纯黄色 100% 全开
-        for (int i = 0; i < 25; i++) out_col->y_data[i] = 0xFF;
+static void generate_nozzle_map_column(uint32_t col_idx, TphTestColumn_t *out_col)
+{
+    memset(out_col, 0, sizeof(*out_col));
+    if (col_idx < NOZZLE_MAP_MARGIN) return;
+
+    const uint32_t offset = col_idx - NOZZLE_MAP_MARGIN;
+    const uint32_t cell = offset / NOZZLE_MAP_CELL_COLUMNS;
+    if (cell >= NOZZLE_MAP_ADDRESS_GROUPS * NOZZLE_MAP_CHANNELS ||
+        offset % NOZZLE_MAP_CELL_COLUMNS >= NOZZLE_MAP_INK_COLUMNS) return;
+
+    // Each cell uses just one D pin and every fifth address.
+    const unsigned first_addr = cell / NOZZLE_MAP_CHANNELS;
+    const unsigned parity = cell % NOZZLE_MAP_CHANNELS;
+    for (unsigned section = 0; section < 4; ++section) {
+        for (unsigned addr = first_addr; addr < 25; addr += NOZZLE_MAP_ADDRESS_GROUPS) {
+            const unsigned nozzle = 2 * (section * 25 + addr) + parity;
+            out_col->m_data[nozzle / 8] |= 1U << (nozzle % 8);
+        }
     }
 }
-
-
 
 // 扫掠单行
 static void sweep_color_blocks_line(uint32_t row_idx) {
@@ -1351,8 +1364,8 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < 1180; col++) {
-        generate_magenta_vs_yellow_blocks(col, &col_data);
+    for (uint32_t col = 0; col < NOZZLE_MAP_COLUMNS; col++) {
+        generate_nozzle_map_column(col, &col_data);
         tph_fire_one_column(&col_data);
 
         for (int m = 0; m < 6; m++) {
@@ -1373,12 +1386,14 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 }
 
 // ============================================================================
-// 【测试入口】左品红 右黄色 纯色块测试
+// 【测试入口】品红全地址喷嘴分组测试
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING MAGENTA VS YELLOW COLOR BLOCK TEST    \r\n");
+    BLOCK_LOGI("   STARTING MAGENTA NOZZLE MAP TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
+
+    BLOCK_LOGI("NOZZLE_MAP panels=10 order=D3,D4 hr_addr_start=1,2,3,4,5 hr_addr_stride=5 sections=S1-S4\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1403,9 +1418,18 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    // 扫掠 4 行，打出两块矩形色块
+    const uint64_t timing_start_us = bk_aon_rtc_get_us();
+    const uint32_t timing_start_cycles = DWT_CYCCNT;
+    print_delay_us(4000);
+    const uint32_t timing_cycles = DWT_CYCCNT - timing_start_cycles;
+    const uint64_t timing_elapsed_us = bk_aon_rtc_get_us() - timing_start_us;
+    BLOCK_LOGI("NOZZLE_MAP_CLOCK request_us=4000 rtc_us=%lu dwt_cycles=%lu pm_freq_id=%d\r\n",
+               (unsigned long)timing_elapsed_us, (unsigned long)timing_cycles,
+               (int)bk_pm_current_max_cpu_freq_get());
+
+    // 一次扫掠打印十格，每个逻辑喷嘴恰好分配到一格
     for (uint32_t row = 0; row < 1; row++) {
-        BLOCK_LOGI("Printing Block Pass %d/4...\r\n", row + 1);
+        BLOCK_LOGI("Printing Block Pass %u/1...\r\n", row + 1);
 
         sweep_color_blocks_line(row);
 
