@@ -1325,9 +1325,19 @@ enum {
     LINE_TEST_INK_COLUMNS = 110
 };
 
+/* M0333N V1.2 appendix B, descending physical Y within one S section.
+ * Zero-based address indices match the dual-chip mapper's row-to-slot table. */
+static const uint8_t line_test_addr_by_row[50] = {
+     3,  0, 10,  7, 16, 13, 22, 19,  4,  1,
+    11,  8, 17, 14, 23, 20,  5,  2, 12,  9,
+    18, 15, 24, 21,  6,  3,  0, 10,  7, 16,
+    13, 22, 19,  4,  1, 11,  8, 17, 14, 23,
+    20,  5,  2, 12,  9, 18, 15, 24, 21,  6,
+};
+
 static const uint8_t line_test_nozzle_counts[] = {1, 2, 4, 8, 16, 32, 64, 128, 200};
 
-// Each level starts at logical nozzle 0 so its ink can be compared across the page.
+// Each level starts at the same physical nozzle row and selects contiguous rows.
 static void generate_line_width_column(uint32_t col_idx, TphTestColumn_t *out_col)
 {
     memset(out_col, 0, sizeof(*out_col));
@@ -1339,10 +1349,12 @@ static void generate_line_width_column(uint32_t col_idx, TphTestColumn_t *out_co
         offset % LINE_TEST_CELL_COLUMNS >= LINE_TEST_INK_COLUMNS) return;
 
     const unsigned count = line_test_nozzle_counts[cell];
-    const unsigned full_bytes = count / 8;
-    const unsigned remaining_bits = count % 8;
-    memset(out_col->m_data, 0xFF, full_bytes);
-    if (remaining_bits) out_col->m_data[full_bytes] = (1U << remaining_bits) - 1U;
+    for (unsigned row = 0; row < count; ++row) {
+        const unsigned section = row / 50;
+        const unsigned addr = line_test_addr_by_row[row % 50];
+        const unsigned nozzle = 2 * (section * 25 + addr) + row % 2;
+        out_col->m_data[nozzle / 8] |= 1U << (nozzle % 8);
+    }
 }
 
 // 扫掠单行
@@ -1386,10 +1398,10 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING MAGENTA LINE WIDTH TEST    \r\n");
+    BLOCK_LOGI("   STARTING MAGENTA PHYSICAL LINE WIDTH TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
-    BLOCK_LOGI("LINE_WIDTH color=M first_nozzle=0 counts=1,2,4,8,16,32,64,128,200\r\n");
+    BLOCK_LOGI("LINE_WIDTH color=M first_physical_row=0 counts=1,2,4,8,16,32,64,128,200\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
