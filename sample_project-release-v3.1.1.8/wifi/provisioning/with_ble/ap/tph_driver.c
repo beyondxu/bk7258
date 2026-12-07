@@ -4,6 +4,7 @@
 #include "modules/pm.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #define TPH_LOGI(...) printf("[TPH_INFO] " __VA_ARGS__)
 #define TPH_LOGE(...) printf("[TPH_ERR]  " __VA_ARGS__)
@@ -1317,28 +1318,47 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
     GPIO_DOWN(PIN_TPH_CE);
 }
 
-// 左品红 右黄色 纯色块点阵生成
-void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_col) {
-    for (int i = 0; i < 25; i++) {
-        out_col->c_data[i] = 0x00;
-        out_col->m_data[i] = 0x00;
-        out_col->y_data[i] = 0x00;
-    }
+enum {
+    SPLIT_TEST_COLUMNS = 1180,
+    SPLIT_TEST_MARGIN = 20,
+    SPLIT_TEST_CELL_COLUMNS = 285,
+    SPLIT_TEST_INK_COLUMNS = 225,
+    SPLIT_TEST_CELLS = 4
+};
 
-    if (col_idx < 590) {
-        // 左半边：纯品红 100% 全开
-        for (int i = 0; i < 25; i++) out_col->m_data[i] = 0xFF;
+enum split_test_cell { SPLIT_TEST_BLANK, SPLIT_TEST_FULL, SPLIT_TEST_SEPARATE };
+
+static enum split_test_cell split_test_cell_at(uint32_t column)
+{
+    if (column < SPLIT_TEST_MARGIN) return SPLIT_TEST_BLANK;
+    const unsigned offset = column - SPLIT_TEST_MARGIN;
+    const unsigned cell = offset / SPLIT_TEST_CELL_COLUMNS;
+    if (cell >= SPLIT_TEST_CELLS ||
+        offset % SPLIT_TEST_CELL_COLUMNS >= SPLIT_TEST_INK_COLUMNS) return SPLIT_TEST_BLANK;
+    return cell == 0 || cell == SPLIT_TEST_CELLS - 1 ? SPLIT_TEST_FULL : SPLIT_TEST_SEPARATE;
+}
+
+static void fire_split_test_column(enum split_test_cell cell,
+                                   const TphTestColumn_t *full, const TphTestColumn_t *blank,
+                                   const TphTestColumn_t *d3, const TphTestColumn_t *d4)
+{
+    // Issue two column calls in each mode before moving the carriage.
+    if (cell == SPLIT_TEST_SEPARATE) {
+        tph_fire_one_column(d3);
+        tph_fire_one_column(d4);
     } else {
-        // 右半边：纯黄色 100% 全开
-        for (int i = 0; i < 25; i++) out_col->y_data[i] = 0xFF;
+        tph_fire_one_column(cell == SPLIT_TEST_FULL ? full : blank);
+        tph_fire_one_column(blank);
     }
 }
 
-
-
 // 扫掠单行
 static void sweep_color_blocks_line(uint32_t row_idx) {
-    TphTestColumn_t col_data;
+    const TphTestColumn_t blank = {0};
+    TphTestColumn_t full = {0}, d3 = {0}, d4 = {0};
+    memset(full.m_data, 0xFF, sizeof(full.m_data));
+    memset(d3.m_data, 0x55, sizeof(d3.m_data));
+    memset(d4.m_data, 0xAA, sizeof(d4.m_data));
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
@@ -1351,9 +1371,8 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < 1180; col++) {
-        generate_magenta_vs_yellow_blocks(col, &col_data);
-        tph_fire_one_column(&col_data);
+    for (uint32_t col = 0; col < SPLIT_TEST_COLUMNS; col++) {
+        fire_split_test_column(split_test_cell_at(col), &full, &blank, &d3, &d4);
 
         for (int m = 0; m < 6; m++) {
             GPIO_UP(TPH_MOT_STEP);
@@ -1373,12 +1392,14 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 }
 
 // ============================================================================
-// 【测试入口】左品红 右黄色 纯色块测试
+// 【测试入口】品红同列 D3/D4 分开喷射对照
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING MAGENTA VS YELLOW COLOR BLOCK TEST    \r\n");
+    BLOCK_LOGI("   STARTING MAGENTA SPLIT COLUMN TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
+
+    BLOCK_LOGI("SPLIT_COLUMNS order=FULL,SPLIT,SPLIT,FULL nozzle_requests=200 calls_per_column=2\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1403,9 +1424,9 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    // 扫掠 4 行，打出两块矩形色块
+    // 扫掠一次，打印四格品红色块
     for (uint32_t row = 0; row < 1; row++) {
-        BLOCK_LOGI("Printing Block Pass %d/4...\r\n", row + 1);
+        BLOCK_LOGI("Printing Block Pass %u/1...\r\n", row + 1);
 
         sweep_color_blocks_line(row);
 
