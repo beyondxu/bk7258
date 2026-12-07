@@ -152,17 +152,23 @@ static bool single_pad_visit(unsigned visit, unsigned rounds, unsigned min_seek,
                              unsigned *measured, const char **stage)
 {
     *stage = "seek_pad";
-    if (single_pad_active()) {
-        printf("[SINGLE_PREP] MOTION_STOP reason=OC3_LOW_AT_START visit=%u steps=0\r\n", visit);
-        return false;
+    const bool on_pad_at_start = single_pad_active();
+    if (on_pad_at_start) {
+        if (visit != 0) {
+            printf("[SINGLE_PREP] MOTION_STOP reason=OC3_LOW_AT_START visit=%u steps=0\r\n", visit);
+            return false;
+        }
+        *measured = 0;
+        printf("[SINGLE_PREP] BOOT_OC3_LOW_AT_START visit=0\r\n");
+    } else {
+        const enum single_motion mode = visit == 0 ? SINGLE_BOOT_FIND_PAD : SINGLE_FIND_PAD;
+        const bool found = single_move_carriage(max_seek, true, mode, measured);
+        printf("[SINGLE_PREP] visit=%u seek_steps=%u min=%u cap=%u gpio24=%u\r\n",
+               visit, *measured, min_seek, max_seek, (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN));
+        if (!found) return false;
     }
-    const enum single_motion mode = visit == 0 ? SINGLE_BOOT_FIND_PAD : SINGLE_FIND_PAD;
-    const bool found = single_move_carriage(max_seek, true, mode, measured);
-    printf("[SINGLE_PREP] visit=%u seek_steps=%u min=%u cap=%u gpio24=%u\r\n",
-           visit, *measured, min_seek, max_seek, (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN));
-    if (!found) return false;
     if (*measured < min_seek) {
-        if (visit != 0 || *measured == 0 || SINGLE_CALIBRATED_STROKE < min_seek) {
+        if (visit != 0 || SINGLE_CALIBRATED_STROKE < min_seek) {
             printf("[SINGLE_PREP] MOTION_STOP reason=OC3_BEFORE_WINDOW steps=%u min=%u\r\n", *measured, min_seek);
             return false;
         }
@@ -204,7 +210,7 @@ static bool single_pad_visit(unsigned visit, unsigned rounds, unsigned min_seek,
 static bool single_print_prepare(unsigned scan_steps, const char **stage)
 {
     unsigned full_stroke;
-    printf("[SINGLE_PREP] BOOT_V5_OC3 gpio24=%u u4_nfault_monitor=%u seek_low_us=%u feed=0\r\n",
+    printf("[SINGLE_PREP] BOOT_V5_OC3_START gpio24=%u u4_nfault_monitor=%u seek_low_us=%u feed=0\r\n",
            (unsigned)bk_gpio_get_input(SINGLE_OC3_PIN), (unsigned)SINGLE_U4_NFAULT_MONITOR,
            (unsigned)SINGLE_BOOT_STEP_LOW_US);
     if (!single_pad_visit(0, SINGLE_BOOT_SPRAYS, scan_steps + SINGLE_SEAL_INSET + SINGLE_PAD_MARGIN,
