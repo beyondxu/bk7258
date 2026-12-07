@@ -1,7 +1,6 @@
 #ifndef MOTOR_SDK_DRIVER_H
 #define MOTOR_SDK_DRIVER_H
 
-#include <stdbool.h>
 #include <common/bk_include.h>
 #include <driver/gpio.h>
 #include <driver/gpio_types.h>
@@ -30,20 +29,6 @@
 #define TPH_MOT_RES            GPIO_21
 #define TPH_MOT_SLEEP          GPIO_26
 #define TPH_MOT_nFA            GPIO_48
-
-/* Temporary single-BK motion test. Restore to 1 to monitor U4 GPIO48. */
-#ifndef SINGLE_U4_NFAULT_MONITOR
-#define SINGLE_U4_NFAULT_MONITOR 0
-#endif
-
-static inline bool single_u4_fault_active(void)
-{
-#if SINGLE_U4_NFAULT_MONITOR
-    return bk_gpio_get_input(TPH_MOT_nFA) == 0;
-#else
-    return false;
-#endif
-}
 
 
 // 进纸电机 (U5) 引脚

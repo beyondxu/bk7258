@@ -1364,7 +1364,7 @@ static bool sweep_color_blocks_line(void)
     print_delay_us(20);
 
     for (int step = 0; step < TEST_RAMP_STEPS; step++) {
-        if (single_pad_active() || single_u4_fault_active()) return false;
+        if (single_pad_active() || bk_gpio_get_input(TPH_MOT_nFA) == 0) return false;
         uint32_t delay = 1000 - ((1000 - 300) * step / TEST_RAMP_STEPS);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
@@ -1375,7 +1375,7 @@ static bool sweep_color_blocks_line(void)
     for (unsigned mode = 0; mode < TEST_MODE_COUNT; mode++) {
         const uint64_t start_us = bk_aon_rtc_get_us();
         for (unsigned col = 0; col < TEST_HALF; col++) {
-            if (single_pad_active() || single_u4_fault_active()) return false;
+            if (single_pad_active() || bk_gpio_get_input(TPH_MOT_nFA) == 0) return false;
             const enum test_ink ink = test_pattern_ink(col);
             const uint32_t fire_start = DWT_CYCCNT;
             /* CE and D are already low on return from the preceding column. */
@@ -1399,7 +1399,7 @@ static bool sweep_color_blocks_line(void)
     }
 
     for (int step = 0; step < TEST_RAMP_STEPS; step++) {
-        if (single_pad_active() || single_u4_fault_active()) return false;
+        if (single_pad_active() || bk_gpio_get_input(TPH_MOT_nFA) == 0) return false;
         uint32_t delay = 300 + ((1000 - 300) * step / TEST_RAMP_STEPS);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
