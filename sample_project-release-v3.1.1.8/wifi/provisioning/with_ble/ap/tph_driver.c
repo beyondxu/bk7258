@@ -4,6 +4,7 @@
 #include "modules/pm.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #define TPH_LOGI(...) printf("[TPH_INFO] " __VA_ARGS__)
 #define TPH_LOGE(...) printf("[TPH_ERR]  " __VA_ARGS__)
@@ -1317,24 +1318,32 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
     GPIO_DOWN(PIN_TPH_CE);
 }
 
-// 左品红 右黄色 纯色块点阵生成
-void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_col) {
-    for (int i = 0; i < 25; i++) {
-        out_col->c_data[i] = 0x00;
-        out_col->m_data[i] = 0x00;
-        out_col->y_data[i] = 0x00;
-    }
+enum {
+    LINE_TEST_COLUMNS = 1180,
+    LINE_TEST_MARGIN = 5,
+    LINE_TEST_CELL_COLUMNS = 130,
+    LINE_TEST_INK_COLUMNS = 110
+};
 
-    if (col_idx < 590) {
-        // 左半边：纯品红 100% 全开
-        for (int i = 0; i < 25; i++) out_col->m_data[i] = 0xFF;
-    } else {
-        // 右半边：纯黄色 100% 全开
-        for (int i = 0; i < 25; i++) out_col->y_data[i] = 0xFF;
-    }
+static const uint8_t line_test_nozzle_counts[] = {1, 2, 4, 8, 16, 32, 64, 128, 200};
+
+// Each level starts at logical nozzle 0 so its ink can be compared across the page.
+static void generate_line_width_column(uint32_t col_idx, TphTestColumn_t *out_col)
+{
+    memset(out_col, 0, sizeof(*out_col));
+    if (col_idx < LINE_TEST_MARGIN) return;
+
+    const uint32_t offset = col_idx - LINE_TEST_MARGIN;
+    const uint32_t cell = offset / LINE_TEST_CELL_COLUMNS;
+    if (cell >= sizeof(line_test_nozzle_counts) ||
+        offset % LINE_TEST_CELL_COLUMNS >= LINE_TEST_INK_COLUMNS) return;
+
+    const unsigned count = line_test_nozzle_counts[cell];
+    const unsigned full_bytes = count / 8;
+    const unsigned remaining_bits = count % 8;
+    memset(out_col->m_data, 0xFF, full_bytes);
+    if (remaining_bits) out_col->m_data[full_bytes] = (1U << remaining_bits) - 1U;
 }
-
-
 
 // 扫掠单行
 static void sweep_color_blocks_line(uint32_t row_idx) {
@@ -1351,8 +1360,8 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < 1180; col++) {
-        generate_magenta_vs_yellow_blocks(col, &col_data);
+    for (uint32_t col = 0; col < LINE_TEST_COLUMNS; col++) {
+        generate_line_width_column(col, &col_data);
         tph_fire_one_column(&col_data);
 
         for (int m = 0; m < 6; m++) {
@@ -1373,12 +1382,14 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 }
 
 // ============================================================================
-// 【测试入口】左品红 右黄色 纯色块测试
+// 【测试入口】单色线宽阶梯测试
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING MAGENTA VS YELLOW COLOR BLOCK TEST    \r\n");
+    BLOCK_LOGI("   STARTING MAGENTA LINE WIDTH TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
+
+    BLOCK_LOGI("LINE_WIDTH color=M first_nozzle=0 counts=1,2,4,8,16,32,64,128,200\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1403,9 +1414,9 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    // 扫掠 4 行，打出两块矩形色块
+    // 扫掠一次，打印线宽阶梯
     for (uint32_t row = 0; row < 1; row++) {
-        BLOCK_LOGI("Printing Block Pass %d/4...\r\n", row + 1);
+        BLOCK_LOGI("Printing Block Pass %u/1...\r\n", row + 1);
 
         sweep_color_blocks_line(row);
 
