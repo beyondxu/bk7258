@@ -4,6 +4,7 @@
 #include "modules/pm.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #define TPH_LOGI(...) printf("[TPH_INFO] " __VA_ARGS__)
 #define TPH_LOGE(...) printf("[TPH_ERR]  " __VA_ARGS__)
@@ -1317,28 +1318,35 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
     GPIO_DOWN(PIN_TPH_CE);
 }
 
-// 左品红 右黄色 纯色块点阵生成
-void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_col) {
-    for (int i = 0; i < 25; i++) {
-        out_col->c_data[i] = 0x00;
-        out_col->m_data[i] = 0x00;
-        out_col->y_data[i] = 0x00;
-    }
+enum {
+    CMY_TEST_COLUMNS = 1180,
+    CMY_TEST_MARGIN = 20,
+    CMY_TEST_CELL_COLUMNS = 190,
+    CMY_TEST_INK_COLUMNS = 165
+};
 
-    if (col_idx < 590) {
-        // 左半边：纯品红 100% 全开
-        for (int i = 0; i < 25; i++) out_col->m_data[i] = 0xFF;
-    } else {
-        // 右半边：纯黄色 100% 全开
-        for (int i = 0; i < 25; i++) out_col->y_data[i] = 0xFF;
-    }
+enum cmy_test_ink { CMY_TEST_BLANK, CMY_TEST_C, CMY_TEST_M, CMY_TEST_Y, CMY_TEST_INK_COUNT };
+
+static const enum cmy_test_ink cmy_test_order[] = {
+    CMY_TEST_C, CMY_TEST_M, CMY_TEST_Y, CMY_TEST_Y, CMY_TEST_M, CMY_TEST_C
+};
+
+static enum cmy_test_ink cmy_test_ink_at(uint32_t column)
+{
+    if (column < CMY_TEST_MARGIN) return CMY_TEST_BLANK;
+    const unsigned offset = column - CMY_TEST_MARGIN;
+    const unsigned cell = offset / CMY_TEST_CELL_COLUMNS;
+    if (cell >= sizeof(cmy_test_order) / sizeof(cmy_test_order[0]) ||
+        offset % CMY_TEST_CELL_COLUMNS >= CMY_TEST_INK_COLUMNS) return CMY_TEST_BLANK;
+    return cmy_test_order[cell];
 }
-
-
 
 // 扫掠单行
 static void sweep_color_blocks_line(uint32_t row_idx) {
-    TphTestColumn_t col_data;
+    TphTestColumn_t columns[CMY_TEST_INK_COUNT] = {0};
+    memset(columns[CMY_TEST_C].c_data, 0xFF, sizeof(columns[CMY_TEST_C].c_data));
+    memset(columns[CMY_TEST_M].m_data, 0xFF, sizeof(columns[CMY_TEST_M].m_data));
+    memset(columns[CMY_TEST_Y].y_data, 0xFF, sizeof(columns[CMY_TEST_Y].y_data));
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
@@ -1351,9 +1359,8 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < 1180; col++) {
-        generate_magenta_vs_yellow_blocks(col, &col_data);
-        tph_fire_one_column(&col_data);
+    for (uint32_t col = 0; col < CMY_TEST_COLUMNS; col++) {
+        tph_fire_one_column(&columns[cmy_test_ink_at(col)]);
 
         for (int m = 0; m < 6; m++) {
             GPIO_UP(TPH_MOT_STEP);
@@ -1373,12 +1380,14 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 }
 
 // ============================================================================
-// 【测试入口】左品红 右黄色 纯色块测试
+// 【测试入口】三色同一扫描行缺线对照
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING MAGENTA VS YELLOW COLOR BLOCK TEST    \r\n");
+    BLOCK_LOGI("   STARTING CMY ROW COMPARISON TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
+
+    BLOCK_LOGI("CMY_ROW_COMPARE order=C,M,Y,Y,M,C nozzles_per_ink=200\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1403,9 +1412,9 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    // 扫掠 4 行，打出两块矩形色块
+    // 扫掠一次，打印三色各两块
     for (uint32_t row = 0; row < 1; row++) {
-        BLOCK_LOGI("Printing Block Pass %d/4...\r\n", row + 1);
+        BLOCK_LOGI("Printing Block Pass %u/1...\r\n", row + 1);
 
         sweep_color_blocks_line(row);
 
