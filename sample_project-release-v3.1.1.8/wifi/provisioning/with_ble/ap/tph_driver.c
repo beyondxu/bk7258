@@ -1385,6 +1385,22 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
     }
 }
 
+/* The diagnostic calls this once with the head powered and CE still low.
+ * Ax=0 and Dx=0 select the documented reset state, with no heater data set. */
+static void reset_nozzle_map_head(void)
+{
+    for (unsigned i = 0; i < 7; ++i) GPIO_DOWN(a_pins[i]);
+    for (unsigned i = 0; i < 6; ++i) GPIO_DOWN(d_pins[i]);
+
+    GPIO_UP(PIN_TPH_CE);
+    for (unsigned section = 0; section < 4; ++section) {
+        GPIO_DOWN(s_pins[section]);
+        print_delay_us(1);
+        GPIO_UP(s_pins[section]);
+    }
+    GPIO_DOWN(PIN_TPH_CE);
+}
+
 // ============================================================================
 // 【测试入口】品红全地址喷嘴分组测试
 // ============================================================================
@@ -1417,6 +1433,9 @@ void print_magenta_vs_yellow_demo(void) {
     GPIO_DOWN(PAPER_MOT_EN); 
 
     rtos_delay_milliseconds(10);
+
+    reset_nozzle_map_head();
+    BLOCK_LOGI("NOZZLE_MAP_RESET ax=0 dx=0 sections=S1-S4\r\n");
 
     const uint64_t timing_start_us = bk_aon_rtc_get_us();
     const uint32_t timing_start_cycles = DWT_CYCCNT;
