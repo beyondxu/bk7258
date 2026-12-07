@@ -4,6 +4,7 @@
 #include "modules/pm.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #define TPH_LOGI(...) printf("[TPH_INFO] " __VA_ARGS__)
 #define TPH_LOGE(...) printf("[TPH_ERR]  " __VA_ARGS__)
@@ -1317,24 +1318,40 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
     GPIO_DOWN(PIN_TPH_CE);
 }
 
-// 左品红 右黄色 纯色块点阵生成
-void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_col) {
-    for (int i = 0; i < 25; i++) {
-        out_col->c_data[i] = 0x00;
-        out_col->m_data[i] = 0x00;
-        out_col->y_data[i] = 0x00;
-    }
+enum {
+    PAIR_TEST_COLUMNS = 1180,
+    PAIR_TEST_MARGIN = 20,
+    PAIR_TEST_CELL_COLUMNS = 190,
+    PAIR_TEST_INK_COLUMNS = 165,
+    PAIR_TEST_D3 = 1,
+    PAIR_TEST_D4 = 2,
+    PAIR_TEST_BOTH = PAIR_TEST_D3 | PAIR_TEST_D4
+};
 
-    if (col_idx < 590) {
-        // 左半边：纯品红 100% 全开
-        for (int i = 0; i < 25; i++) out_col->m_data[i] = 0xFF;
-    } else {
-        // 右半边：纯黄色 100% 全开
-        for (int i = 0; i < 25; i++) out_col->y_data[i] = 0xFF;
+static const uint8_t pair_test_cell_masks[] = {
+    PAIR_TEST_D3, PAIR_TEST_D4, PAIR_TEST_BOTH,
+    PAIR_TEST_BOTH, PAIR_TEST_D4, PAIR_TEST_D3
+};
+
+static void generate_pair_test_column(uint32_t col_idx, TphTestColumn_t *out_col)
+{
+    memset(out_col, 0, sizeof(*out_col));
+    if (col_idx < PAIR_TEST_MARGIN) return;
+
+    const uint32_t offset = col_idx - PAIR_TEST_MARGIN;
+    const uint32_t cell = offset / PAIR_TEST_CELL_COLUMNS;
+    if (cell >= sizeof(pair_test_cell_masks) ||
+        offset % PAIR_TEST_CELL_COLUMNS >= PAIR_TEST_INK_COLUMNS) return;
+
+    const uint8_t mask = pair_test_cell_masks[cell];
+    for (unsigned section = 0; section < 4; ++section) {
+        // Use HR addresses 1 and 18 in each section. Each even bit starts a D3/D4 pair.
+        const unsigned first_pair = 2 * section * 25;
+        const unsigned second_pair = first_pair + 2 * 17;
+        out_col->m_data[first_pair / 8] |= mask << (first_pair % 8);
+        out_col->m_data[second_pair / 8] |= mask << (second_pair % 8);
     }
 }
-
-
 
 // 扫掠单行
 static void sweep_color_blocks_line(uint32_t row_idx) {
@@ -1351,8 +1368,8 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < 1180; col++) {
-        generate_magenta_vs_yellow_blocks(col, &col_data);
+    for (uint32_t col = 0; col < PAIR_TEST_COLUMNS; col++) {
+        generate_pair_test_column(col, &col_data);
         tph_fire_one_column(&col_data);
 
         for (int m = 0; m < 6; m++) {
@@ -1373,12 +1390,14 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 }
 
 // ============================================================================
-// 【测试入口】左品红 右黄色 纯色块测试
+// 【测试入口】品红 D3/D4 对照测试
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING MAGENTA VS YELLOW COLOR BLOCK TEST    \r\n");
+    BLOCK_LOGI("   STARTING MAGENTA D3 D4 PAIR TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
+
+    BLOCK_LOGI("PAIR_TEST order=D3,D4,BOTH,BOTH,D4,D3 sections=S1-S4 hr_addr=1,18\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1403,9 +1422,9 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    // 扫掠 4 行，打出两块矩形色块
+    // 一次扫掠打印六格对照
     for (uint32_t row = 0; row < 1; row++) {
-        BLOCK_LOGI("Printing Block Pass %d/4...\r\n", row + 1);
+        BLOCK_LOGI("Printing Block Pass %u/1...\r\n", row + 1);
 
         sweep_color_blocks_line(row);
 
