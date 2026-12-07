@@ -1328,6 +1328,40 @@ enum {
     NOZZLE_MAP_CHANNELS = 2
 };
 
+/* Run before power-on with CE, VL and VP disabled. These are CPU timestamps
+ * after the GPIO stores, not measurements of edges at the head connector. */
+static void probe_nozzle_gpio_edges(gpio_id_t data_pin, unsigned channel)
+{
+    enum { PREPARE, BEFORE_D_FALL, AFTER_D_FALL, EDGE_INTERVALS };
+    uint32_t minimum[EDGE_INTERVALS] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    uint32_t maximum[EDGE_INTERVALS] = {0};
+
+    for (unsigned sample = 0; sample < 32; ++sample) {
+        GPIO_UP(data_pin);
+        const uint32_t d_high = DWT_CYCCNT;
+        GPIO_DOWN(PIN_TPH_S1);
+        const uint32_t s_low = DWT_CYCCNT;
+        print_delay_us(2);
+        GPIO_DOWN(data_pin);
+        const uint32_t d_low = DWT_CYCCNT;
+        print_delay_us(1);
+        GPIO_UP(PIN_TPH_S1);
+        const uint32_t s_high = DWT_CYCCNT;
+
+        const uint32_t cycles[EDGE_INTERVALS] = {
+            s_low - d_high, d_low - s_low, s_high - d_low
+        };
+        for (unsigned i = 0; i < EDGE_INTERVALS; ++i) {
+            if (cycles[i] < minimum[i]) minimum[i] = cycles[i];
+            if (cycles[i] > maximum[i]) maximum[i] = cycles[i];
+        }
+    }
+    BLOCK_LOGI("EDGE_CPU D%u S1 setup_cycles=%lu..%lu s_low_to_d_low=%lu..%lu d_low_to_s_high=%lu..%lu\r\n",
+               channel, (unsigned long)minimum[PREPARE], (unsigned long)maximum[PREPARE],
+               (unsigned long)minimum[BEFORE_D_FALL], (unsigned long)maximum[BEFORE_D_FALL],
+               (unsigned long)minimum[AFTER_D_FALL], (unsigned long)maximum[AFTER_D_FALL]);
+}
+
 static void generate_nozzle_map_column(uint32_t col_idx, TphTestColumn_t *out_col)
 {
     memset(out_col, 0, sizeof(*out_col));
@@ -1397,6 +1431,8 @@ void print_magenta_vs_yellow_demo(void) {
 
     dwt_delay_init(); 
     tph_gpio_init();
+    probe_nozzle_gpio_edges(PIN_TPH_D3, 3);
+    probe_nozzle_gpio_edges(PIN_TPH_D4, 4);
     bk_motor_gpio_config_init();
 
     tph_power_on(); 
