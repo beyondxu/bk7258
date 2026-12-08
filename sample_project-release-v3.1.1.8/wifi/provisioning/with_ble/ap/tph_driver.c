@@ -1228,11 +1228,12 @@ void test_step1_pure_magenta_heart(void) {
 // ★ 100% 原厂逐点打火算法 (锁存顺序完全保持原样) ★
 // ============================================================================
 static inline __attribute__((always_inline)) void fire_column(
-    const TphTestColumn_t *col_data, bool reverse_sections) {
+    const TphTestColumn_t *col_data, bool reverse_addresses) {
 
     GPIO_UP(PIN_TPH_CE);
 
-    for (uint8_t addr = 0; addr < 25; addr++) {
+    for (uint8_t order = 0; order < 25; ++order) {
+        const uint8_t addr = reverse_addresses ? 24U - order : order;
 		GPIO_UP(PIN_TPH_CE);
 
         // A. 建立地址 A1-A7
@@ -1243,8 +1244,7 @@ static inline __attribute__((always_inline)) void fire_column(
         }
 
         // B. 依次对 S1, S2, S3, S4 逐点装载数据
-        for (uint8_t order = 0; order < 4; ++order) {
-            const uint8_t section = reverse_sections ? 3U - order : order;
+        for (uint8_t section = 0; section < 4; section++) {
             
             uint32_t nozzle_base = (section * 25) + addr;
 
@@ -1325,7 +1325,7 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data)
     fire_column(col_data, false);
 }
 
-static __IRAM_SEC void tph_fire_one_column_reverse_sections(const TphTestColumn_t *col_data)
+static __IRAM_SEC void tph_fire_one_column_reverse_addresses(const TphTestColumn_t *col_data)
 {
     fire_column(col_data, true);
 }
@@ -1383,7 +1383,7 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         const enum cyan_test_mode mode = cyan_test_column_mode(col);
         const uint32_t start_cycles = DWT_CYCCNT;
         if (mode == CYAN_TEST_REVERSED) {
-            tph_fire_one_column_reverse_sections(&cyan);
+            tph_fire_one_column_reverse_addresses(&cyan);
         } else {
             tph_fire_one_column(mode == CYAN_TEST_NORMAL ? &cyan : &blank);
         }
@@ -1412,7 +1412,7 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
     }
     for (unsigned mode = 0; mode < CYAN_TEST_BLANK; ++mode) {
         const unsigned count = stats[mode].columns;
-        BLOCK_LOGI("CYAN_SECTION_ORDER_STATS mode=%s columns=%u min_cycles=%lu avg_cycles=%lu max_cycles=%lu\r\n",
+        BLOCK_LOGI("CYAN_ADDR_ORDER_STATS mode=%s columns=%u min_cycles=%lu avg_cycles=%lu max_cycles=%lu\r\n",
                    mode == CYAN_TEST_REVERSED ? "reversed" : "normal", count,
                    (unsigned long)(count ? stats[mode].min_cycles : 0),
                    (unsigned long)(count ? stats[mode].total_cycles / count : 0),
@@ -1421,14 +1421,14 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 }
 
 // ============================================================================
-// 【测试入口】青色 S 分段执行顺序对照
+// 【测试入口】青色喷嘴地址执行顺序对照
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING CYAN SECTION ORDER TEST    \r\n");
+    BLOCK_LOGI("   STARTING CYAN ADDRESS ORDER TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
-    BLOCK_LOGI("CYAN_SECTION_ORDER order=NORMAL,REVERSED,REVERSED,NORMAL normal=S1-S4 reversed=S4-S1 nozzles=200\r\n");
+    BLOCK_LOGI("CYAN_ADDR_ORDER order=NORMAL,REVERSED,REVERSED,NORMAL normal=1-25 reversed=25-1 sections=S1-S4 nozzles=200\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
