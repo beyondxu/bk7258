@@ -1332,6 +1332,90 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data)
                (unsigned)TPH_FIRE_MAX_CYCLES, missed);
 }
 
+/* Best-case GPIO write workloads with CE/VL/VP low. No requested S widths:
+ * this probe only measures the overhead of issuing the register writes. */
+static inline __attribute__((always_inline)) void tph_raw_s_strobes(void)
+{
+    GPIO_DOWN(PIN_TPH_S1); GPIO_UP(PIN_TPH_S1);
+    GPIO_DOWN(PIN_TPH_S2); GPIO_UP(PIN_TPH_S2);
+    GPIO_DOWN(PIN_TPH_S3); GPIO_UP(PIN_TPH_S3);
+    GPIO_DOWN(PIN_TPH_S4); GPIO_UP(PIN_TPH_S4);
+}
+
+static inline __attribute__((always_inline)) void tph_raw_data_high(void)
+{
+    GPIO_UP(PIN_TPH_D1); GPIO_UP(PIN_TPH_D2); GPIO_UP(PIN_TPH_D3);
+    GPIO_UP(PIN_TPH_D4); GPIO_UP(PIN_TPH_D5); GPIO_UP(PIN_TPH_D6);
+}
+
+static inline __attribute__((always_inline)) void tph_raw_data_low(void)
+{
+    GPIO_DOWN(PIN_TPH_D1); GPIO_DOWN(PIN_TPH_D2); GPIO_DOWN(PIN_TPH_D3);
+    GPIO_DOWN(PIN_TPH_D4); GPIO_DOWN(PIN_TPH_D5); GPIO_DOWN(PIN_TPH_D6);
+}
+
+static inline __attribute__((always_inline)) void tph_raw_address_transition(void)
+{
+    // 0x07 -> 0x38 changes six address pins and leaves A7 low.
+    GPIO_DOWN(PIN_TPH_A1); GPIO_DOWN(PIN_TPH_A2); GPIO_DOWN(PIN_TPH_A3);
+    GPIO_UP(PIN_TPH_A4); GPIO_UP(PIN_TPH_A5); GPIO_UP(PIN_TPH_A6);
+}
+
+static inline __attribute__((always_inline)) void tph_raw_stress_writes(void)
+{
+    tph_raw_address_transition();
+
+    tph_raw_data_high();
+    GPIO_DOWN(PIN_TPH_S1); GPIO_UP(PIN_TPH_S1);
+    tph_raw_data_low();
+    GPIO_DOWN(PIN_TPH_S2); GPIO_UP(PIN_TPH_S2);
+    tph_raw_data_high();
+    GPIO_DOWN(PIN_TPH_S3); GPIO_UP(PIN_TPH_S3);
+    tph_raw_data_low();
+    GPIO_DOWN(PIN_TPH_S4); GPIO_UP(PIN_TPH_S4);
+}
+
+static inline __attribute__((always_inline)) void tph_flush_gpio_writes(void)
+{
+    __asm volatile ("dsb sy" ::: "memory");
+}
+
+static void tph_probe_raw_gpio(void)
+{
+    uint32_t min_empty = UINT32_MAX, min_s = UINT32_MAX, min_stress = UINT32_MAX;
+
+    for (unsigned i = 0; i < 32; ++i) {
+        const uint32_t irq = rtos_disable_int();
+        tph_write_changed(a_pins, 7, i ? 0x38U : 0U, 0x07U);
+        tph_flush_gpio_writes();
+
+        uint32_t start = DWT_CYCCNT;
+        tph_flush_gpio_writes();
+        const uint32_t empty_cycles = DWT_CYCCNT - start;
+
+        start = DWT_CYCCNT;
+        tph_raw_s_strobes();
+        tph_flush_gpio_writes();
+        const uint32_t s_cycles = DWT_CYCCNT - start;
+
+        start = DWT_CYCCNT;
+        tph_raw_stress_writes();
+        tph_flush_gpio_writes();
+        const uint32_t stress_cycles = DWT_CYCCNT - start;
+        rtos_enable_int(irq);
+
+        if (empty_cycles < min_empty) min_empty = empty_cycles;
+        if (s_cycles < min_s) min_s = s_cycles;
+        if (stress_cycles < min_stress) min_stress = stress_cycles;
+    }
+
+    tph_write_changed(a_pins, 7, 0x38U, 0U);
+    tph_flush_gpio_writes();
+    BLOCK_LOGI("HC32_COLUMN_RAW empty_min=%lu s8_min=%lu stress38_min=%lu nominal_write_budget=%u vp=OFF\r\n",
+               (unsigned long)min_empty, (unsigned long)min_s, (unsigned long)min_stress,
+               (unsigned)(TPH_FIRE_MAX_CYCLES - TPH_SECTION_COUNT * TPH_S_NOMINAL_CYCLES));
+}
+
 /* Exercise a printable full-cyan column and a pattern that toggles all six
  * data pins between adjacent S samples. Head rails remain disabled. */
 void print_magenta_vs_yellow_demo(void)
@@ -1346,6 +1430,7 @@ void print_magenta_vs_yellow_demo(void)
     BLOCK_LOGI("HC32_COLUMN_CLOCK rtc_us=%lu dwt_cycles=%lu\r\n",
                (unsigned long)clock_elapsed_us, (unsigned long)clock_cycles);
 
+    tph_probe_raw_gpio();
     tph_power_on();
 
     TphTestColumn_t column = {0};
