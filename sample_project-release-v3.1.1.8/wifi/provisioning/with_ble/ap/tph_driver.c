@@ -1319,28 +1319,17 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
 }
 
 enum {
-    OFFSET_TEST_COLUMNS = 1180,
-    OFFSET_TEST_MARGIN = 20,
-    OFFSET_TEST_CELL_COLUMNS = 285,
-    OFFSET_TEST_INK_COLUMNS = 225,
-    OFFSET_TEST_RAMP_STEPS = 200,
-    OFFSET_TEST_STEP_PER_COLUMN = 6,
-    OFFSET_TEST_FEED_STEPS = 628,
-    OFFSET_TEST_RETURN_STEPS = 2 * OFFSET_TEST_RAMP_STEPS + OFFSET_TEST_COLUMNS * OFFSET_TEST_STEP_PER_COLUMN
+    SETTLE_TEST_COLUMNS = 1180,
+    SETTLE_TEST_MARGIN = 20,
+    SETTLE_TEST_CELL_COLUMNS = 285,
+    SETTLE_TEST_INK_COLUMNS = 225,
+    SETTLE_TEST_RAMP_STEPS = 200,
+    SETTLE_TEST_STEP_PER_COLUMN = 6,
+    SETTLE_TEST_SETTLE_US = 1000,
+    SETTLE_TEST_RETURN_STEPS = 2 * SETTLE_TEST_RAMP_STEPS + SETTLE_TEST_COLUMNS * SETTLE_TEST_STEP_PER_COLUMN
 };
 
-static bool offset_test_column_has_ink(uint32_t column, bool second_pass)
-{
-    if (column < OFFSET_TEST_MARGIN) return false;
-    const unsigned offset = column - OFFSET_TEST_MARGIN;
-    const unsigned cell = offset / OFFSET_TEST_CELL_COLUMNS;
-    if (cell >= 4 || offset % OFFSET_TEST_CELL_COLUMNS >= OFFSET_TEST_INK_COLUMNS) return false;
-
-    // Left to right: pass 1, pass 2, both passes, pass 1.
-    return second_pass ? cell == 1 || cell == 2 : cell != 1;
-}
-
-static void sweep_cyan_offset_test(bool second_pass)
+static void sweep_cyan_carriage_settle_test(void)
 {
     const TphTestColumn_t blank = {0};
     TphTestColumn_t full = {0};
@@ -1348,17 +1337,26 @@ static void sweep_cyan_offset_test(bool second_pass)
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
-    for (unsigned step = 0; step < OFFSET_TEST_RAMP_STEPS; ++step) {
-        const unsigned delay = 1000 - (700 * step / OFFSET_TEST_RAMP_STEPS);
+    for (unsigned step = 0; step < SETTLE_TEST_RAMP_STEPS; ++step) {
+        const unsigned delay = 1000 - (700 * step / SETTLE_TEST_RAMP_STEPS);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < OFFSET_TEST_COLUMNS; ++col) {
-        tph_fire_one_column(offset_test_column_has_ink(col, second_pass) ? &full : &blank);
-        for (unsigned step = 0; step < OFFSET_TEST_STEP_PER_COLUMN; ++step) {
+    for (uint32_t col = 0; col < SETTLE_TEST_COLUMNS; ++col) {
+        const bool in_pattern = col >= SETTLE_TEST_MARGIN;
+        const unsigned offset = in_pattern ? col - SETTLE_TEST_MARGIN : 0;
+        const unsigned cell = offset / SETTLE_TEST_CELL_COLUMNS;
+        const bool has_ink = in_pattern && cell < 4 &&
+                             offset % SETTLE_TEST_CELL_COLUMNS < SETTLE_TEST_INK_COLUMNS;
+        // Apply the extra wait immediately before firing, including the first ink column.
+        if (has_ink && (cell == 1 || cell == 2)) {
+            print_delay_us(SETTLE_TEST_SETTLE_US);
+        }
+        tph_fire_one_column(has_ink ? &full : &blank);
+        for (unsigned step = 0; step < SETTLE_TEST_STEP_PER_COLUMN; ++step) {
             GPIO_UP(TPH_MOT_STEP);
             print_delay_us(4);
             GPIO_DOWN(TPH_MOT_STEP);
@@ -1366,8 +1364,8 @@ static void sweep_cyan_offset_test(bool second_pass)
         }
     }
 
-    for (unsigned step = 0; step < OFFSET_TEST_RAMP_STEPS; ++step) {
-        const unsigned delay = 300 + (700 * step / OFFSET_TEST_RAMP_STEPS);
+    for (unsigned step = 0; step < SETTLE_TEST_RAMP_STEPS; ++step) {
+        const unsigned delay = 300 + (700 * step / SETTLE_TEST_RAMP_STEPS);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
@@ -1375,12 +1373,12 @@ static void sweep_cyan_offset_test(bool second_pass)
     }
 }
 
-static void return_from_cyan_offset_test(void)
+static void return_from_cyan_carriage_settle_test(void)
 {
     GPIO_DOWN(TPH_MOT_DIR);
     print_delay_us(20);
-    for (unsigned step = 0; step < OFFSET_TEST_RETURN_STEPS; ++step) {
-        const unsigned remaining = OFFSET_TEST_RETURN_STEPS - 1 - step;
+    for (unsigned step = 0; step < SETTLE_TEST_RETURN_STEPS; ++step) {
+        const unsigned remaining = SETTLE_TEST_RETURN_STEPS - 1 - step;
         const unsigned ramp_step = step < remaining ? step : remaining;
         const unsigned delay = ramp_step < 400 ? 800 - 600 * ramp_step / 400 : 200;
         GPIO_UP(TPH_MOT_STEP);
@@ -1391,16 +1389,16 @@ static void return_from_cyan_offset_test(void)
 }
 
 // ============================================================================
-// 【测试入口】青色进纸位移和重叠参照
+// 【测试入口】青色字车步进后等待对比
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING CYAN FEED REFERENCE TEST    \r\n");
+    BLOCK_LOGI("   STARTING CYAN CARRIAGE SETTLE TEST   \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
-    BLOCK_LOGI("CYAN_FEED_REF order=P1,P2,BOTH,P1 nozzles=200 feed_steps=%u x_return_steps=%u paper_ms3_gpio=%u\r\n",
-               (unsigned)OFFSET_TEST_FEED_STEPS, (unsigned)OFFSET_TEST_RETURN_STEPS,
-               (unsigned)PAPER_MOT_MS3);
+    BLOCK_LOGI("CYAN_CARRIAGE_SETTLE order=A,B,B,A nozzles=200 ink_cols=%u steps_per_col=%u extra_wait_us=%u\r\n",
+               (unsigned)SETTLE_TEST_INK_COLUMNS, (unsigned)SETTLE_TEST_STEP_PER_COLUMN,
+               (unsigned)SETTLE_TEST_SETTLE_US);
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1425,14 +1423,8 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    BLOCK_LOGI("CYAN_FEED_REF_PASS pass=1\r\n");
-    sweep_cyan_offset_test(false);
-    return_from_cyan_offset_test();
-    paper_advance_one_line(OFFSET_TEST_FEED_STEPS);
-
-    BLOCK_LOGI("CYAN_FEED_REF_PASS pass=2\r\n");
-    sweep_cyan_offset_test(true);
-    return_from_cyan_offset_test();
+    sweep_cyan_carriage_settle_test();
+    return_from_cyan_carriage_settle_test();
 
     paper_advance_one_line(5000); 
 
