@@ -1390,6 +1390,61 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
                (unsigned long)max_cycles, max_column);
 }
 
+/* The fast writes replace the whole GPIO register, including input enable.
+ * Re-enable the input buffer after each test write to read the pad level. */
+static bool test_head_gpio_readback(void)
+{
+    static const gpio_id_t pins[] = {
+        PIN_TPH_A1, PIN_TPH_A2, PIN_TPH_A3, PIN_TPH_A4, PIN_TPH_A5, PIN_TPH_A6, PIN_TPH_A7,
+        PIN_TPH_S1, PIN_TPH_S2, PIN_TPH_S3, PIN_TPH_S4,
+        PIN_TPH_D1, PIN_TPH_D2, PIN_TPH_D3, PIN_TPH_D4, PIN_TPH_D5, PIN_TPH_D6
+    };
+    const unsigned count = sizeof(pins) / sizeof(pins[0]);
+    uint32_t config_fail = 0, expected_high_read_low = 0, expected_low_read_high = 0;
+
+    GPIO_DOWN(PIN_TPH_CE);
+    GPIO_DOWN(PIN_VL_ENABLE);
+    GPIO_DOWN(PIN_TPH_ENABLE);
+
+    for (unsigned invert = 0; invert < 2; ++invert) {
+        for (unsigned selected = 0; selected < count; ++selected) {
+            for (unsigned i = 0; i < count; ++i) {
+                const bool high = (i == selected) != (invert != 0);
+                if (high) GPIO_UP(pins[i]);
+                else GPIO_DOWN(pins[i]);
+                if (bk_gpio_enable_input(pins[i]) != BK_OK) config_fail |= 1U << i;
+            }
+            print_delay_us(20);
+            for (unsigned i = 0; i < count; ++i) {
+                const uint32_t mask = 1U << i;
+                if (config_fail & mask) continue;
+                const bool high = (i == selected) != (invert != 0);
+                const bool input = bk_gpio_get_input(pins[i]);
+                if (high && !input) expected_high_read_low |= mask;
+                if (!high && input) expected_low_read_high |= mask;
+            }
+        }
+    }
+    // Restore V4 idle pin levels and raw GPIO register configuration before printing.
+    for (unsigned i = 0; i < 7; ++i) GPIO_DOWN(a_pins[i]);
+    for (unsigned i = 0; i < 6; ++i) GPIO_DOWN(d_pins[i]);
+    for (unsigned i = 0; i < 4; ++i) GPIO_UP(s_pins[i]);
+
+    const uint32_t failed = config_fail | expected_high_read_low | expected_low_read_high;
+    BLOCK_LOGI("HEAD_GPIO_READBACK pins=%u patterns=%u map=A1-A7,S1-S4,D1-D6 bad=0x%05lx vp=OFF\r\n",
+               count, 2U * count, (unsigned long)failed);
+    for (unsigned i = 0; i < count; ++i) {
+        const uint32_t mask = 1U << i;
+        if (failed & mask) {
+            BLOCK_LOGI("HEAD_GPIO_FAIL bit=%u gpio=%u input_config=%u high_read_low=%u low_read_high=%u\r\n",
+                       i, (unsigned)pins[i], (unsigned)!!(config_fail & mask),
+                       (unsigned)!!(expected_high_read_low & mask),
+                       (unsigned)!!(expected_low_read_high & mask));
+        }
+    }
+    return failed == 0;
+}
+
 // ============================================================================
 // 【测试入口】青色小方块
 // ============================================================================
@@ -1403,6 +1458,10 @@ void print_magenta_vs_yellow_demo(void) {
 
     dwt_delay_init(); 
     tph_gpio_init();
+    if (!test_head_gpio_readback()) {
+        BLOCK_LOGI("CYAN_SQUARE_STOP reason=GPIO_READBACK vp=OFF\r\n");
+        return;
+    }
     bk_motor_gpio_config_init();
 
     tph_power_on(); 
