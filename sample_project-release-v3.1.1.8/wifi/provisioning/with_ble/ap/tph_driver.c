@@ -1227,8 +1227,15 @@ void test_step1_pure_magenta_heart(void) {
 // ============================================================================
 // ★ 100% 原厂逐点打火算法 (锁存顺序完全保持原样) ★
 // ============================================================================
+/* Nominally 1.75 us at 480 MHz. The pad interval includes GPIO latency. */
+static inline __attribute__((always_inline)) void wait_compensated_cyan_pulse(void)
+{
+    const uint32_t start = DWT_CYCCNT;
+    while ((uint32_t)(DWT_CYCCNT - start) < 840U) {}
+}
+
 static inline __attribute__((always_inline)) void fire_column(
-    const TphTestColumn_t *col_data, bool guard_cyan_pulses) {
+    const TphTestColumn_t *col_data, bool compensate_cyan_pulse) {
 
     GPIO_UP(PIN_TPH_CE);
 
@@ -1263,25 +1270,23 @@ static inline __attribute__((always_inline)) void fire_column(
 
             // 原厂锁存顺序：D1 -> D2 -> D3 -> D4 -> D5 -> D6
             if (c_e) {
-               uint32_t irq_state = 0;
-               if (guard_cyan_pulses) irq_state = rtos_disable_int();
                GPIO_UP(PIN_TPH_D1);
 			 
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
+               GPIO_DOWN(s_pins[section]);
+               if (compensate_cyan_pulse) wait_compensated_cyan_pulse();
+               else print_delay_us(2);
                GPIO_DOWN(PIN_TPH_D1);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
-               if (guard_cyan_pulses) rtos_enable_int(irq_state);
             } else GPIO_DOWN(PIN_TPH_D1);
 
             if (c_o) {
-               uint32_t irq_state = 0;
-               if (guard_cyan_pulses) irq_state = rtos_disable_int();
                GPIO_UP(PIN_TPH_D2);
 			  
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
+               GPIO_DOWN(s_pins[section]);
+               if (compensate_cyan_pulse) wait_compensated_cyan_pulse();
+               else print_delay_us(2);
                GPIO_DOWN(PIN_TPH_D2);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
-               if (guard_cyan_pulses) rtos_enable_int(irq_state);
             } else GPIO_DOWN(PIN_TPH_D2);
 
             if (m_e) {
@@ -1330,7 +1335,7 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data)
     fire_column(col_data, false);
 }
 
-static __IRAM_SEC void tph_fire_one_column_guard_cyan(const TphTestColumn_t *col_data)
+static __IRAM_SEC void tph_fire_one_column_compensated_cyan(const TphTestColumn_t *col_data)
 {
     fire_column(col_data, true);
 }
@@ -1344,7 +1349,7 @@ enum {
     CYAN_TEST_SQUARES = 4
 };
 
-enum cyan_test_mode { CYAN_TEST_NORMAL, CYAN_TEST_GUARDED, CYAN_TEST_BLANK };
+enum cyan_test_mode { CYAN_TEST_NORMAL, CYAN_TEST_COMPENSATED, CYAN_TEST_BLANK };
 
 static enum cyan_test_mode cyan_test_column_mode(uint32_t column)
 {
@@ -1355,7 +1360,7 @@ static enum cyan_test_mode cyan_test_column_mode(uint32_t column)
     if (square >= CYAN_TEST_SQUARES ||
         offset % CYAN_TEST_CELL_COLUMNS >= CYAN_TEST_SQUARE_COLUMNS) return CYAN_TEST_BLANK;
 
-    return square == 1 || square == 2 ? CYAN_TEST_GUARDED : CYAN_TEST_NORMAL;
+    return square == 1 || square == 2 ? CYAN_TEST_COMPENSATED : CYAN_TEST_NORMAL;
 }
 
 // 扫掠单行
@@ -1370,7 +1375,7 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         uint32_t min_cycles, max_cycles;
     } stats[CYAN_TEST_BLANK] = {
         [CYAN_TEST_NORMAL] = {.min_cycles = UINT32_MAX},
-        [CYAN_TEST_GUARDED] = {.min_cycles = UINT32_MAX}
+        [CYAN_TEST_COMPENSATED] = {.min_cycles = UINT32_MAX}
     };
 
     GPIO_UP(TPH_MOT_DIR);
@@ -1387,8 +1392,8 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
     for (uint32_t col = 0; col < CYAN_TEST_SCAN_COLUMNS; col++) {
         const enum cyan_test_mode mode = cyan_test_column_mode(col);
         const uint32_t start_cycles = DWT_CYCCNT;
-        if (mode == CYAN_TEST_GUARDED) {
-            tph_fire_one_column_guard_cyan(&cyan);
+        if (mode == CYAN_TEST_COMPENSATED) {
+            tph_fire_one_column_compensated_cyan(&cyan);
         } else {
             tph_fire_one_column(mode == CYAN_TEST_NORMAL ? &cyan : &blank);
         }
@@ -1417,8 +1422,8 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
     }
     for (unsigned mode = 0; mode < CYAN_TEST_BLANK; ++mode) {
         const unsigned count = stats[mode].columns;
-        BLOCK_LOGI("CYAN_IRQ_STATS mode=%s columns=%u min_cycles=%lu avg_cycles=%lu max_cycles=%lu\r\n",
-                   mode == CYAN_TEST_GUARDED ? "guarded" : "normal", count,
+        BLOCK_LOGI("CYAN_PULSE_STATS mode=%s columns=%u min_cycles=%lu avg_cycles=%lu max_cycles=%lu\r\n",
+                   mode == CYAN_TEST_COMPENSATED ? "compensated" : "normal", count,
                    (unsigned long)(count ? stats[mode].min_cycles : 0),
                    (unsigned long)(count ? stats[mode].total_cycles / count : 0),
                    (unsigned long)stats[mode].max_cycles);
@@ -1426,14 +1431,14 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 }
 
 // ============================================================================
-// 【测试入口】青色喷射中断对照
+// 【测试入口】青色喷射脉宽补偿对照
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING CYAN IRQ COMPARISON TEST    \r\n");
+    BLOCK_LOGI("   STARTING CYAN PULSE COMPARISON TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
-    BLOCK_LOGI("CYAN_IRQ_COMPARE order=NORMAL,GUARDED,GUARDED,NORMAL cols_per_square=200 nozzles=200\r\n");
+    BLOCK_LOGI("CYAN_PULSE_COMPARE order=NORMAL,COMPENSATED,COMPENSATED,NORMAL cols_per_square=200 nozzles=200 normal_wait_cycles=960 compensated_wait_cycles=840\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
