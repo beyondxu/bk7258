@@ -4,6 +4,7 @@
 #include "modules/pm.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #define TPH_LOGI(...) printf("[TPH_INFO] " __VA_ARGS__)
 #define TPH_LOGE(...) printf("[TPH_ERR]  " __VA_ARGS__)
@@ -1317,54 +1318,102 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
     GPIO_DOWN(PIN_TPH_CE);
 }
 
-// 左品红 右黄色 纯色块点阵生成
-void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_col) {
-    for (int i = 0; i < 25; i++) {
-        out_col->c_data[i] = 0x00;
-        out_col->m_data[i] = 0x00;
-        out_col->y_data[i] = 0x00;
-    }
+enum {
+    OFFSET_TEST_COLUMNS = 1180,
+    OFFSET_TEST_MARGIN = 20,
+    OFFSET_TEST_CELL_COLUMNS = 285,
+    OFFSET_TEST_INK_COLUMNS = 200,
+    OFFSET_TEST_RAMP_STEPS = 200,
+    OFFSET_TEST_STEP_PER_COLUMN = 6,
+    OFFSET_TEST_ROWS = 100,
+    OFFSET_TEST_FIRST_ROW = 50,
+    OFFSET_TEST_SHIFT_ROWS = 43,
+    OFFSET_TEST_STEPS_200_ROWS = 2920,
+    OFFSET_TEST_FEED_STEPS = (OFFSET_TEST_SHIFT_ROWS * OFFSET_TEST_STEPS_200_ROWS + 100) / 200,
+    OFFSET_TEST_RETURN_STEPS = 2 * OFFSET_TEST_RAMP_STEPS + OFFSET_TEST_COLUMNS * OFFSET_TEST_STEP_PER_COLUMN
+};
 
-    if (col_idx < 590) {
-        // 左半边：纯品红 100% 全开
-        for (int i = 0; i < 25; i++) out_col->m_data[i] = 0xFF;
-    } else {
-        // 右半边：纯黄色 100% 全开
-        for (int i = 0; i < 25; i++) out_col->y_data[i] = 0xFF;
+/* M0333N V1.2 appendix B. Zero-based address within each 50-row S section. */
+static const uint8_t offset_test_addr_by_row[50] = {
+     3,  0, 10,  7, 16, 13, 22, 19,  4,  1,
+    11,  8, 17, 14, 23, 20,  5,  2, 12,  9,
+    18, 15, 24, 21,  6,  3,  0, 10,  7, 16,
+    13, 22, 19,  4,  1, 11,  8, 17, 14, 23,
+    20,  5,  2, 12,  9, 18, 15, 24, 21,  6,
+};
+
+enum offset_test_column {
+    OFFSET_TEST_BLANK, OFFSET_TEST_BASE, OFFSET_TEST_LOWER_ROWS,
+    OFFSET_TEST_HIGHER_ROWS, OFFSET_TEST_PATTERN_COUNT
+};
+
+static enum offset_test_column offset_test_pattern_at(uint32_t column, bool second_pass)
+{
+    static const enum offset_test_column second_patterns[] = {
+        OFFSET_TEST_BLANK, OFFSET_TEST_LOWER_ROWS, OFFSET_TEST_HIGHER_ROWS, OFFSET_TEST_BLANK
+    };
+    if (column < OFFSET_TEST_MARGIN) return OFFSET_TEST_BLANK;
+    const unsigned offset = column - OFFSET_TEST_MARGIN;
+    const unsigned cell = offset / OFFSET_TEST_CELL_COLUMNS;
+    if (cell >= sizeof(second_patterns) / sizeof(second_patterns[0]) ||
+        offset % OFFSET_TEST_CELL_COLUMNS >= OFFSET_TEST_INK_COLUMNS) return OFFSET_TEST_BLANK;
+    return second_pass ? second_patterns[cell] : OFFSET_TEST_BASE;
+}
+
+static void offset_test_fill_rows(TphTestColumn_t *column, unsigned first_row)
+{
+    for (unsigned row = first_row; row < first_row + OFFSET_TEST_ROWS; ++row) {
+        const unsigned section = row / 50;
+        const unsigned addr = offset_test_addr_by_row[row % 50];
+        const unsigned bit = 2 * (section * TPH_ADDR_COUNT + addr) + row % 2;
+        column->c_data[bit / 8] |= 1U << (bit % 8);
     }
 }
 
-
-
-// 扫掠单行
-static void sweep_color_blocks_line(uint32_t row_idx) {
-    TphTestColumn_t col_data;
+static void sweep_cyan_offset_test(bool second_pass)
+{
+    TphTestColumn_t patterns[OFFSET_TEST_PATTERN_COUNT] = {0};
+    offset_test_fill_rows(&patterns[OFFSET_TEST_BASE], OFFSET_TEST_FIRST_ROW);
+    offset_test_fill_rows(&patterns[OFFSET_TEST_LOWER_ROWS], OFFSET_TEST_FIRST_ROW - OFFSET_TEST_SHIFT_ROWS);
+    offset_test_fill_rows(&patterns[OFFSET_TEST_HIGHER_ROWS], OFFSET_TEST_FIRST_ROW + OFFSET_TEST_SHIFT_ROWS);
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
-
-    for (int step = 0; step < 200; step++) {
-        uint32_t delay = 1000 - ((1000 - 300) * step / 200);
+    for (unsigned step = 0; step < OFFSET_TEST_RAMP_STEPS; ++step) {
+        const unsigned delay = 1000 - (700 * step / OFFSET_TEST_RAMP_STEPS);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < 1180; col++) {
-        generate_magenta_vs_yellow_blocks(col, &col_data);
-        tph_fire_one_column(&col_data);
-
-        for (int m = 0; m < 6; m++) {
+    for (uint32_t col = 0; col < OFFSET_TEST_COLUMNS; ++col) {
+        tph_fire_one_column(&patterns[offset_test_pattern_at(col, second_pass)]);
+        for (unsigned step = 0; step < OFFSET_TEST_STEP_PER_COLUMN; ++step) {
             GPIO_UP(TPH_MOT_STEP);
             print_delay_us(4);
             GPIO_DOWN(TPH_MOT_STEP);
-            print_delay_us(300); 
+            print_delay_us(300);
         }
     }
 
-    for (int step = 0; step < 200; step++) {
-        uint32_t delay = 300 + ((1000 - 300) * step / 200);
+    for (unsigned step = 0; step < OFFSET_TEST_RAMP_STEPS; ++step) {
+        const unsigned delay = 300 + (700 * step / OFFSET_TEST_RAMP_STEPS);
+        GPIO_UP(TPH_MOT_STEP);
+        print_delay_us(4);
+        GPIO_DOWN(TPH_MOT_STEP);
+        print_delay_us(delay);
+    }
+}
+
+static void return_from_cyan_offset_test(void)
+{
+    GPIO_DOWN(TPH_MOT_DIR);
+    print_delay_us(20);
+    for (unsigned step = 0; step < OFFSET_TEST_RETURN_STEPS; ++step) {
+        const unsigned remaining = OFFSET_TEST_RETURN_STEPS - 1 - step;
+        const unsigned ramp_step = step < remaining ? step : remaining;
+        const unsigned delay = ramp_step < 400 ? 800 - 600 * ramp_step / 400 : 200;
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
@@ -1373,12 +1422,15 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 }
 
 // ============================================================================
-// 【测试入口】左品红 右黄色 纯色块测试
+// 【测试入口】青色跨喷嘴错行补印
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING MAGENTA VS YELLOW COLOR BLOCK TEST    \r\n");
+    BLOCK_LOGI("   STARTING CYAN OFFSET OVERPRINT TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
+
+    BLOCK_LOGI("CYAN_OFFSET order=REF,LOWER_ROWS,HIGHER_ROWS,REF rows=100 shift_rows=43 feed_steps=%u x_return_steps=%u\r\n",
+               (unsigned)OFFSET_TEST_FEED_STEPS, (unsigned)OFFSET_TEST_RETURN_STEPS);
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1403,16 +1455,14 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    // 扫掠 4 行，打出两块矩形色块
-    for (uint32_t row = 0; row < 1; row++) {
-        BLOCK_LOGI("Printing Block Pass %d/4...\r\n", row + 1);
+    BLOCK_LOGI("CYAN_OFFSET_PASS pass=1\r\n");
+    sweep_cyan_offset_test(false);
+    return_from_cyan_offset_test();
+    paper_advance_one_line(OFFSET_TEST_FEED_STEPS);
 
-        sweep_color_blocks_line(row);
-
-        paper_advance_one_line(2920); 
-
-        carriage_return_50mm_home_icon();
-    }
+    BLOCK_LOGI("CYAN_OFFSET_PASS pass=2\r\n");
+    sweep_cyan_offset_test(true);
+    return_from_cyan_offset_test();
 
     paper_advance_one_line(5000); 
 
