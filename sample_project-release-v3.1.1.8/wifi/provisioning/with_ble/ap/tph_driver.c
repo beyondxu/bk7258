@@ -4,6 +4,7 @@
 #include "modules/pm.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #define TPH_LOGI(...) printf("[TPH_INFO] " __VA_ARGS__)
 #define TPH_LOGE(...) printf("[TPH_ERR]  " __VA_ARGS__)
@@ -1317,24 +1318,36 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
     GPIO_DOWN(PIN_TPH_CE);
 }
 
-// 左品红 右黄色 纯色块点阵生成
-void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_col) {
-    for (int i = 0; i < 25; i++) {
-        out_col->c_data[i] = 0x00;
-        out_col->m_data[i] = 0x00;
-        out_col->y_data[i] = 0x00;
-    }
+enum {
+    S34_MAP_SCAN_COLUMNS = 1180,
+    S34_MAP_REFERENCE_COLUMNS = 20,
+    S34_MAP_FIRST_COLUMN = 40,
+    S34_MAP_CELL_COLUMNS = 22,
+    S34_MAP_INK_COLUMNS = 16,
+    S34_MAP_CELLS = 2 * TPH_ADDR_COUNT
+};
 
-    if (col_idx < 590) {
-        // 左半边：纯品红 100% 全开
-        for (int i = 0; i < 25; i++) out_col->m_data[i] = 0xFF;
-    } else {
-        // 右半边：纯黄色 100% 全开
-        for (int i = 0; i < 25; i++) out_col->y_data[i] = 0xFF;
+static void generate_s34_map_column(uint32_t column, TphTestColumn_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (column < S34_MAP_REFERENCE_COLUMNS ||
+        column >= S34_MAP_SCAN_COLUMNS - S34_MAP_REFERENCE_COLUMNS) {
+        memset(out->c_data, 0xFF, sizeof(out->c_data));
+        return;
+    }
+    if (column < S34_MAP_FIRST_COLUMN) return;
+
+    const unsigned offset = column - S34_MAP_FIRST_COLUMN;
+    const unsigned cell = offset / S34_MAP_CELL_COLUMNS;
+    if (cell >= S34_MAP_CELLS || offset % S34_MAP_CELL_COLUMNS >= S34_MAP_INK_COLUMNS) return;
+
+    const unsigned addr = cell % TPH_ADDR_COUNT;
+    const unsigned domain = cell / TPH_ADDR_COUNT;
+    for (unsigned section = 2; section <= 3; ++section) {
+        const unsigned bit = 2 * (section * TPH_ADDR_COUNT + addr) + domain;
+        out->c_data[bit / 8] |= 1U << (bit % 8);
     }
 }
-
-
 
 // 扫掠单行
 static void sweep_color_blocks_line(uint32_t row_idx) {
@@ -1351,8 +1364,8 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < 1180; col++) {
-        generate_magenta_vs_yellow_blocks(col, &col_data);
+    for (uint32_t col = 0; col < S34_MAP_SCAN_COLUMNS; col++) {
+        generate_s34_map_column(col, &col_data);
         tph_fire_one_column(&col_data);
 
         for (int m = 0; m < 6; m++) {
@@ -1373,12 +1386,14 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 }
 
 // ============================================================================
-// 【测试入口】左品红 右黄色 纯色块测试
+// 【测试入口】青色 S3/S4 喷嘴配对
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING MAGENTA VS YELLOW COLOR BLOCK TEST    \r\n");
+    BLOCK_LOGI("   STARTING CYAN S3 S4 ADDRESS MAP    \r\n");
     BLOCK_LOGI("==================================================\r\n");
+
+    BLOCK_LOGI("S34_ADDR_MAP order=D1:A1-25,D2:A1-25 pair=S3,S4 first_col=40 cell_cols=22 ink_cols=16\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1403,9 +1418,9 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    // 扫掠 4 行，打出两块矩形色块
+    // 扫掠一次，打印 S3/S4 喷嘴配对图
     for (uint32_t row = 0; row < 1; row++) {
-        BLOCK_LOGI("Printing Block Pass %d/4...\r\n", row + 1);
+        BLOCK_LOGI("Printing Block Pass %u/1...\r\n", row + 1);
 
         sweep_color_blocks_line(row);
 
