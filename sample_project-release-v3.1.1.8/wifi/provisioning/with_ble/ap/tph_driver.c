@@ -1398,8 +1398,9 @@ void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("   STARTING CYAN FEED REFERENCE TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
-    BLOCK_LOGI("CYAN_FEED_REF order=P1,P2,BOTH,P1 nozzles=200 feed_steps=%u x_return_steps=%u\r\n",
-               (unsigned)OFFSET_TEST_FEED_STEPS, (unsigned)OFFSET_TEST_RETURN_STEPS);
+    BLOCK_LOGI("CYAN_FEED_REF order=P1,P2,BOTH,P1 nozzles=200 feed_steps=%u x_return_steps=%u paper_ms3_gpio=%u\r\n",
+               (unsigned)OFFSET_TEST_FEED_STEPS, (unsigned)OFFSET_TEST_RETURN_STEPS,
+               (unsigned)PAPER_MOT_MS3);
 
     dwt_delay_init(); 
     tph_gpio_init();
