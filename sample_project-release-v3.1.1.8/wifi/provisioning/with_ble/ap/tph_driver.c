@@ -1319,46 +1319,48 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
 }
 
 enum {
-    SPLIT_TEST_COLUMNS = 1180,
-    SPLIT_TEST_MARGIN = 20,
-    SPLIT_TEST_CELL_COLUMNS = 285,
-    SPLIT_TEST_INK_COLUMNS = 225,
-    SPLIT_TEST_CELLS = 4
+    REPEAT_TEST_COLUMNS = 1180,
+    REPEAT_TEST_MARGIN = 20,
+    REPEAT_TEST_CELL_COLUMNS = 285,
+    REPEAT_TEST_INK_COLUMNS = 225,
+    REPEAT_TEST_CELLS = 4
 };
 
-enum split_test_cell { SPLIT_TEST_BLANK, SPLIT_TEST_FULL, SPLIT_TEST_SEPARATE };
+enum repeat_test_cell { REPEAT_TEST_BLANK, REPEAT_TEST_FULL, REPEAT_TEST_S4 };
 
-static enum split_test_cell split_test_cell_at(uint32_t column)
+static enum repeat_test_cell repeat_test_cell_at(uint32_t column)
 {
-    if (column < SPLIT_TEST_MARGIN) return SPLIT_TEST_BLANK;
-    const unsigned offset = column - SPLIT_TEST_MARGIN;
-    const unsigned cell = offset / SPLIT_TEST_CELL_COLUMNS;
-    if (cell >= SPLIT_TEST_CELLS ||
-        offset % SPLIT_TEST_CELL_COLUMNS >= SPLIT_TEST_INK_COLUMNS) return SPLIT_TEST_BLANK;
-    return cell == 0 || cell == SPLIT_TEST_CELLS - 1 ? SPLIT_TEST_FULL : SPLIT_TEST_SEPARATE;
+    if (column < REPEAT_TEST_MARGIN) return REPEAT_TEST_BLANK;
+    const unsigned offset = column - REPEAT_TEST_MARGIN;
+    const unsigned cell = offset / REPEAT_TEST_CELL_COLUMNS;
+    if (cell >= REPEAT_TEST_CELLS ||
+        offset % REPEAT_TEST_CELL_COLUMNS >= REPEAT_TEST_INK_COLUMNS) return REPEAT_TEST_BLANK;
+    return cell == 0 || cell == REPEAT_TEST_CELLS - 1 ? REPEAT_TEST_FULL : REPEAT_TEST_S4;
 }
 
-static void fire_split_test_column(enum split_test_cell cell,
-                                   const TphTestColumn_t *full, const TphTestColumn_t *blank,
-                                   const TphTestColumn_t *d3, const TphTestColumn_t *d4)
+static void fire_s4_repeat_test_column(enum repeat_test_cell cell,
+                                      const TphTestColumn_t *full, const TphTestColumn_t *blank,
+                                      const TphTestColumn_t *s4)
 {
-    // Issue two column calls in each mode before moving the carriage.
-    if (cell == SPLIT_TEST_SEPARATE) {
-        tph_fire_one_column(d3);
-        tph_fire_one_column(d4);
-    } else {
-        tph_fire_one_column(cell == SPLIT_TEST_FULL ? full : blank);
+    if (cell == REPEAT_TEST_BLANK) {
         tph_fire_one_column(blank);
+        tph_fire_one_column(blank);
+        return;
     }
+
+    tph_fire_one_column(full);
+    print_delay_us(100);
+    tph_fire_one_column(cell == REPEAT_TEST_S4 ? s4 : blank);
 }
 
 // 扫掠单行
 static void sweep_color_blocks_line(uint32_t row_idx) {
     const TphTestColumn_t blank = {0};
-    TphTestColumn_t full = {0}, d3 = {0}, d4 = {0};
-    memset(full.m_data, 0xFF, sizeof(full.m_data));
-    memset(d3.m_data, 0x55, sizeof(d3.m_data));
-    memset(d4.m_data, 0xAA, sizeof(d4.m_data));
+    TphTestColumn_t full = {0}, s4 = {0};
+    memset(full.c_data, 0xFF, sizeof(full.c_data));
+    for (unsigned bit = 6 * TPH_ADDR_COUNT; bit < TPH_NOZZLES_PER_COLOR; ++bit) {
+        s4.c_data[bit / 8] |= 1U << (bit % 8);
+    }
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
@@ -1371,8 +1373,8 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < SPLIT_TEST_COLUMNS; col++) {
-        fire_split_test_column(split_test_cell_at(col), &full, &blank, &d3, &d4);
+    for (uint32_t col = 0; col < REPEAT_TEST_COLUMNS; col++) {
+        fire_s4_repeat_test_column(repeat_test_cell_at(col), &full, &blank, &s4);
 
         for (int m = 0; m < 6; m++) {
             GPIO_UP(TPH_MOT_STEP);
@@ -1392,14 +1394,14 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 }
 
 // ============================================================================
-// 【测试入口】品红同列 D3/D4 分开喷射对照
+// 【测试入口】青色 S4 同位置补喷对照
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING MAGENTA SPLIT COLUMN TEST    \r\n");
+    BLOCK_LOGI("   STARTING CYAN S4 REPEAT TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
-    BLOCK_LOGI("SPLIT_COLUMNS order=FULL,SPLIT,SPLIT,FULL nozzle_requests=200 calls_per_column=2\r\n");
+    BLOCK_LOGI("CYAN_S4_REPEAT order=FULL,REPEAT_S4,REPEAT_S4,FULL first_nozzles=200 repeat_nozzles=50 min_gap_us=100\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1424,7 +1426,7 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    // 扫掠一次，打印四格品红色块
+    // 扫掠一次，打印四格青色色块
     for (uint32_t row = 0; row < 1; row++) {
         BLOCK_LOGI("Printing Block Pass %u/1...\r\n", row + 1);
 
