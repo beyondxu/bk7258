@@ -4,6 +4,7 @@
 #include "modules/pm.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 #define TPH_LOGI(...) printf("[TPH_INFO] " __VA_ARGS__)
 #define TPH_LOGE(...) printf("[TPH_ERR]  " __VA_ARGS__)
@@ -1317,28 +1318,53 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
     GPIO_DOWN(PIN_TPH_CE);
 }
 
-// 左品红 右黄色 纯色块点阵生成
-void generate_magenta_vs_yellow_blocks(uint32_t col_idx, TphTestColumn_t *out_col) {
-    for (int i = 0; i < 25; i++) {
-        out_col->c_data[i] = 0x00;
-        out_col->m_data[i] = 0x00;
-        out_col->y_data[i] = 0x00;
-    }
+enum {
+    CYAN_DIAG_COLUMNS = 1180,
+    CYAN_DIAG_MARGIN = 10,
+    CYAN_DIAG_CELL_COLUMNS = 145,
+    CYAN_DIAG_INK_COLUMNS = 115
+};
 
-    if (col_idx < 590) {
-        // 左半边：纯品红 100% 全开
-        for (int i = 0; i < 25; i++) out_col->m_data[i] = 0xFF;
-    } else {
-        // 右半边：纯黄色 100% 全开
-        for (int i = 0; i < 25; i++) out_col->y_data[i] = 0xFF;
+enum cyan_diag_mode {
+    CYAN_DIAG_BLANK, CYAN_DIAG_FULL, CYAN_DIAG_D1, CYAN_DIAG_D2,
+    CYAN_DIAG_S1, CYAN_DIAG_S2, CYAN_DIAG_S3, CYAN_DIAG_S4, CYAN_DIAG_COUNT
+};
+
+static const enum cyan_diag_mode cyan_diag_order[] = {
+    CYAN_DIAG_FULL, CYAN_DIAG_D1, CYAN_DIAG_D2, CYAN_DIAG_S1,
+    CYAN_DIAG_S2, CYAN_DIAG_S3, CYAN_DIAG_S4, CYAN_DIAG_FULL
+};
+
+static enum cyan_diag_mode cyan_diag_mode_at(uint32_t column)
+{
+    if (column < CYAN_DIAG_MARGIN) return CYAN_DIAG_BLANK;
+    const unsigned offset = column - CYAN_DIAG_MARGIN;
+    const unsigned cell = offset / CYAN_DIAG_CELL_COLUMNS;
+    if (cell >= sizeof(cyan_diag_order) / sizeof(cyan_diag_order[0]) ||
+        offset % CYAN_DIAG_CELL_COLUMNS >= CYAN_DIAG_INK_COLUMNS) return CYAN_DIAG_BLANK;
+    return cyan_diag_order[cell];
+}
+
+static void cyan_diag_prepare(TphTestColumn_t columns[CYAN_DIAG_COUNT])
+{
+    memset(columns, 0, CYAN_DIAG_COUNT * sizeof(*columns));
+    memset(columns[CYAN_DIAG_FULL].c_data, 0xFF, sizeof(columns[CYAN_DIAG_FULL].c_data));
+    memset(columns[CYAN_DIAG_D1].c_data, 0x55, sizeof(columns[CYAN_DIAG_D1].c_data));
+    memset(columns[CYAN_DIAG_D2].c_data, 0xAA, sizeof(columns[CYAN_DIAG_D2].c_data));
+
+    // Each section uses all 25 addresses, with both D1 and D2 bits per address.
+    for (unsigned section = 0; section < 4; ++section) {
+        const unsigned first = 2 * TPH_ADDR_COUNT * section;
+        for (unsigned bit = first; bit < first + 2 * TPH_ADDR_COUNT; ++bit) {
+            columns[CYAN_DIAG_S1 + section].c_data[bit / 8] |= 1U << (bit % 8);
+        }
     }
 }
 
-
-
 // 扫掠单行
 static void sweep_color_blocks_line(uint32_t row_idx) {
-    TphTestColumn_t col_data;
+    TphTestColumn_t columns[CYAN_DIAG_COUNT];
+    cyan_diag_prepare(columns);
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
@@ -1351,9 +1377,8 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < 1180; col++) {
-        generate_magenta_vs_yellow_blocks(col, &col_data);
-        tph_fire_one_column(&col_data);
+    for (uint32_t col = 0; col < CYAN_DIAG_COLUMNS; col++) {
+        tph_fire_one_column(&columns[cyan_diag_mode_at(col)]);
 
         for (int m = 0; m < 6; m++) {
             GPIO_UP(TPH_MOT_STEP);
@@ -1373,12 +1398,14 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 }
 
 // ============================================================================
-// 【测试入口】左品红 右黄色 纯色块测试
+// 【测试入口】青色 D 通道和 S 分段对照
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING MAGENTA VS YELLOW COLOR BLOCK TEST    \r\n");
+    BLOCK_LOGI("   STARTING CYAN SECTION TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
+
+    BLOCK_LOGI("CYAN_SECTIONS order=FULL,D1,D2,S1,S2,S3,S4,FULL hr_addr=1-25 pulse=original\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1403,9 +1430,9 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    // 扫掠 4 行，打出两块矩形色块
+    // 扫掠一次，打印八格青色喷嘴对照
     for (uint32_t row = 0; row < 1; row++) {
-        BLOCK_LOGI("Printing Block Pass %d/4...\r\n", row + 1);
+        BLOCK_LOGI("Printing Block Pass %u/1...\r\n", row + 1);
 
         sweep_color_blocks_line(row);
 
