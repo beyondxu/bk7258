@@ -1322,60 +1322,29 @@ enum {
     OFFSET_TEST_COLUMNS = 1180,
     OFFSET_TEST_MARGIN = 20,
     OFFSET_TEST_CELL_COLUMNS = 285,
-    OFFSET_TEST_INK_COLUMNS = 200,
+    OFFSET_TEST_INK_COLUMNS = 225,
     OFFSET_TEST_RAMP_STEPS = 200,
     OFFSET_TEST_STEP_PER_COLUMN = 6,
-    OFFSET_TEST_ROWS = 100,
-    OFFSET_TEST_FIRST_ROW = 50,
-    OFFSET_TEST_SHIFT_ROWS = 43,
-    OFFSET_TEST_STEPS_200_ROWS = 2920,
-    OFFSET_TEST_FEED_STEPS = (OFFSET_TEST_SHIFT_ROWS * OFFSET_TEST_STEPS_200_ROWS + 100) / 200,
+    OFFSET_TEST_FEED_STEPS = 628,
     OFFSET_TEST_RETURN_STEPS = 2 * OFFSET_TEST_RAMP_STEPS + OFFSET_TEST_COLUMNS * OFFSET_TEST_STEP_PER_COLUMN
 };
 
-/* M0333N V1.2 appendix B. Zero-based address within each 50-row S section. */
-static const uint8_t offset_test_addr_by_row[50] = {
-     3,  0, 10,  7, 16, 13, 22, 19,  4,  1,
-    11,  8, 17, 14, 23, 20,  5,  2, 12,  9,
-    18, 15, 24, 21,  6,  3,  0, 10,  7, 16,
-    13, 22, 19,  4,  1, 11,  8, 17, 14, 23,
-    20,  5,  2, 12,  9, 18, 15, 24, 21,  6,
-};
-
-enum offset_test_column {
-    OFFSET_TEST_BLANK, OFFSET_TEST_BASE, OFFSET_TEST_LOWER_ROWS,
-    OFFSET_TEST_HIGHER_ROWS, OFFSET_TEST_PATTERN_COUNT
-};
-
-static enum offset_test_column offset_test_pattern_at(uint32_t column, bool second_pass)
+static bool offset_test_column_has_ink(uint32_t column, bool second_pass)
 {
-    static const enum offset_test_column second_patterns[] = {
-        OFFSET_TEST_BLANK, OFFSET_TEST_LOWER_ROWS, OFFSET_TEST_HIGHER_ROWS, OFFSET_TEST_BLANK
-    };
-    if (column < OFFSET_TEST_MARGIN) return OFFSET_TEST_BLANK;
+    if (column < OFFSET_TEST_MARGIN) return false;
     const unsigned offset = column - OFFSET_TEST_MARGIN;
     const unsigned cell = offset / OFFSET_TEST_CELL_COLUMNS;
-    if (cell >= sizeof(second_patterns) / sizeof(second_patterns[0]) ||
-        offset % OFFSET_TEST_CELL_COLUMNS >= OFFSET_TEST_INK_COLUMNS) return OFFSET_TEST_BLANK;
-    return second_pass ? second_patterns[cell] : OFFSET_TEST_BASE;
-}
+    if (cell >= 4 || offset % OFFSET_TEST_CELL_COLUMNS >= OFFSET_TEST_INK_COLUMNS) return false;
 
-static void offset_test_fill_rows(TphTestColumn_t *column, unsigned first_row)
-{
-    for (unsigned row = first_row; row < first_row + OFFSET_TEST_ROWS; ++row) {
-        const unsigned section = row / 50;
-        const unsigned addr = offset_test_addr_by_row[row % 50];
-        const unsigned bit = 2 * (section * TPH_ADDR_COUNT + addr) + row % 2;
-        column->c_data[bit / 8] |= 1U << (bit % 8);
-    }
+    // Left to right: pass 1, pass 2, both passes, pass 1.
+    return second_pass ? cell == 1 || cell == 2 : cell != 1;
 }
 
 static void sweep_cyan_offset_test(bool second_pass)
 {
-    TphTestColumn_t patterns[OFFSET_TEST_PATTERN_COUNT] = {0};
-    offset_test_fill_rows(&patterns[OFFSET_TEST_BASE], OFFSET_TEST_FIRST_ROW);
-    offset_test_fill_rows(&patterns[OFFSET_TEST_LOWER_ROWS], OFFSET_TEST_FIRST_ROW - OFFSET_TEST_SHIFT_ROWS);
-    offset_test_fill_rows(&patterns[OFFSET_TEST_HIGHER_ROWS], OFFSET_TEST_FIRST_ROW + OFFSET_TEST_SHIFT_ROWS);
+    const TphTestColumn_t blank = {0};
+    TphTestColumn_t full = {0};
+    memset(full.c_data, 0xFF, sizeof(full.c_data));
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
@@ -1388,7 +1357,7 @@ static void sweep_cyan_offset_test(bool second_pass)
     }
 
     for (uint32_t col = 0; col < OFFSET_TEST_COLUMNS; ++col) {
-        tph_fire_one_column(&patterns[offset_test_pattern_at(col, second_pass)]);
+        tph_fire_one_column(offset_test_column_has_ink(col, second_pass) ? &full : &blank);
         for (unsigned step = 0; step < OFFSET_TEST_STEP_PER_COLUMN; ++step) {
             GPIO_UP(TPH_MOT_STEP);
             print_delay_us(4);
@@ -1422,14 +1391,14 @@ static void return_from_cyan_offset_test(void)
 }
 
 // ============================================================================
-// 【测试入口】青色跨喷嘴错行补印
+// 【测试入口】青色进纸位移和重叠参照
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING CYAN OFFSET OVERPRINT TEST    \r\n");
+    BLOCK_LOGI("   STARTING CYAN FEED REFERENCE TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
-    BLOCK_LOGI("CYAN_OFFSET order=REF,LOWER_ROWS,HIGHER_ROWS,REF rows=100 shift_rows=43 feed_steps=%u x_return_steps=%u\r\n",
+    BLOCK_LOGI("CYAN_FEED_REF order=P1,P2,BOTH,P1 nozzles=200 feed_steps=%u x_return_steps=%u\r\n",
                (unsigned)OFFSET_TEST_FEED_STEPS, (unsigned)OFFSET_TEST_RETURN_STEPS);
 
     dwt_delay_init(); 
@@ -1455,12 +1424,12 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    BLOCK_LOGI("CYAN_OFFSET_PASS pass=1\r\n");
+    BLOCK_LOGI("CYAN_FEED_REF_PASS pass=1\r\n");
     sweep_cyan_offset_test(false);
     return_from_cyan_offset_test();
     paper_advance_one_line(OFFSET_TEST_FEED_STEPS);
 
-    BLOCK_LOGI("CYAN_OFFSET_PASS pass=2\r\n");
+    BLOCK_LOGI("CYAN_FEED_REF_PASS pass=2\r\n");
     sweep_cyan_offset_test(true);
     return_from_cyan_offset_test();
 
