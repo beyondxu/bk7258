@@ -1228,12 +1228,12 @@ void test_step1_pure_magenta_heart(void) {
 // ★ 100% 原厂逐点打火算法 (锁存顺序完全保持原样) ★
 // ============================================================================
 static inline __attribute__((always_inline)) void fire_column(
-    const TphTestColumn_t *col_data, bool reverse_sections) {
+    const TphTestColumn_t *col_data, bool address_first, bool ce_per_nozzle) {
 
-    GPIO_UP(PIN_TPH_CE);
+    if (!address_first) GPIO_UP(PIN_TPH_CE);
 
     for (uint8_t addr = 0; addr < 25; addr++) {
-		GPIO_UP(PIN_TPH_CE);
+        if (!address_first) GPIO_UP(PIN_TPH_CE);
 
         // A. 建立地址 A1-A7
         uint8_t addr_val = TPH_ADDR_TABLE[addr];
@@ -1242,9 +1242,10 @@ static inline __attribute__((always_inline)) void fire_column(
             else GPIO_DOWN(a_pins[a]);
         }
 
+        if (address_first && !ce_per_nozzle) GPIO_UP(PIN_TPH_CE);
+
         // B. 依次对 S1, S2, S3, S4 逐点装载数据
-        for (uint8_t order = 0; order < 4; ++order) {
-            const uint8_t section = reverse_sections ? 3U - order : order;
+        for (uint8_t section = 0; section < 4; section++) {
             
             uint32_t nozzle_base = (section * 25) + addr;
 
@@ -1264,51 +1265,63 @@ static inline __attribute__((always_inline)) void fire_column(
 
             // 原厂锁存顺序：D1 -> D2 -> D3 -> D4 -> D5 -> D6
             if (c_e) {
+               if (ce_per_nozzle) GPIO_UP(PIN_TPH_CE);
                GPIO_UP(PIN_TPH_D1);
 			 
                GPIO_DOWN(s_pins[section]); print_delay_us(2);
                GPIO_DOWN(PIN_TPH_D1);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
+               if (ce_per_nozzle) GPIO_DOWN(PIN_TPH_CE);
             } else GPIO_DOWN(PIN_TPH_D1);
 
             if (c_o) {
+               if (ce_per_nozzle) GPIO_UP(PIN_TPH_CE);
                GPIO_UP(PIN_TPH_D2);
 			  
                GPIO_DOWN(s_pins[section]); print_delay_us(2);
                GPIO_DOWN(PIN_TPH_D2);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
+               if (ce_per_nozzle) GPIO_DOWN(PIN_TPH_CE);
             } else GPIO_DOWN(PIN_TPH_D2);
 
             if (m_e) {
+               if (ce_per_nozzle) GPIO_UP(PIN_TPH_CE);
                GPIO_UP(PIN_TPH_D3);
 			   
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D3);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
+               if (ce_per_nozzle) GPIO_DOWN(PIN_TPH_CE);
             } else GPIO_DOWN(PIN_TPH_D3);
 
             if (m_o) {
+               if (ce_per_nozzle) GPIO_UP(PIN_TPH_CE);
                GPIO_UP(PIN_TPH_D4);
 			  
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D4);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
+               if (ce_per_nozzle) GPIO_DOWN(PIN_TPH_CE);
             } else GPIO_DOWN(PIN_TPH_D4);
 
             if (y_e) {
+               if (ce_per_nozzle) GPIO_UP(PIN_TPH_CE);
                GPIO_UP(PIN_TPH_D5);
 			   
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D5);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
+               if (ce_per_nozzle) GPIO_DOWN(PIN_TPH_CE);
             } else GPIO_DOWN(PIN_TPH_D5);
 
             if (y_o) {
+               if (ce_per_nozzle) GPIO_UP(PIN_TPH_CE);
                GPIO_UP(PIN_TPH_D6);
 			  
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D6);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
+               if (ce_per_nozzle) GPIO_DOWN(PIN_TPH_CE);
             } else GPIO_DOWN(PIN_TPH_D6);
 			
         }
@@ -1322,14 +1335,19 @@ static inline __attribute__((always_inline)) void fire_column(
 
 __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data)
 {
-    fire_column(col_data, false);
+    fire_column(col_data, false, false);
 }
 
-static __IRAM_SEC void tph_fire_one_column_reverse_sections(const TphTestColumn_t *col_data)
+static __IRAM_SEC void tph_fire_one_column_ce_per_nozzle(const TphTestColumn_t *col_data)
 {
-    fire_column(col_data, true);
+    fire_column(col_data, true, true);
 }
 
+
+static __IRAM_SEC void tph_fire_one_column_ce_per_address(const TphTestColumn_t *col_data)
+{
+    fire_column(col_data, true, false);
+}
 
 enum {
     CYAN_TEST_SCAN_COLUMNS = 1180,
@@ -1339,7 +1357,7 @@ enum {
     CYAN_TEST_SQUARES = 4
 };
 
-enum cyan_test_mode { CYAN_TEST_NORMAL, CYAN_TEST_REVERSED, CYAN_TEST_BLANK };
+enum cyan_test_mode { CYAN_TEST_NORMAL, CYAN_TEST_PER_NOZZLE, CYAN_TEST_BLANK };
 
 static enum cyan_test_mode cyan_test_column_mode(uint32_t column)
 {
@@ -1350,7 +1368,7 @@ static enum cyan_test_mode cyan_test_column_mode(uint32_t column)
     if (square >= CYAN_TEST_SQUARES ||
         offset % CYAN_TEST_CELL_COLUMNS >= CYAN_TEST_SQUARE_COLUMNS) return CYAN_TEST_BLANK;
 
-    return square == 1 || square == 2 ? CYAN_TEST_REVERSED : CYAN_TEST_NORMAL;
+    return square == 1 || square == 2 ? CYAN_TEST_PER_NOZZLE : CYAN_TEST_NORMAL;
 }
 
 // 扫掠单行
@@ -1365,7 +1383,7 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
         uint32_t min_cycles, max_cycles;
     } stats[CYAN_TEST_BLANK] = {
         [CYAN_TEST_NORMAL] = {.min_cycles = UINT32_MAX},
-        [CYAN_TEST_REVERSED] = {.min_cycles = UINT32_MAX}
+        [CYAN_TEST_PER_NOZZLE] = {.min_cycles = UINT32_MAX}
     };
 
     GPIO_UP(TPH_MOT_DIR);
@@ -1382,10 +1400,10 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
     for (uint32_t col = 0; col < CYAN_TEST_SCAN_COLUMNS; col++) {
         const enum cyan_test_mode mode = cyan_test_column_mode(col);
         const uint32_t start_cycles = DWT_CYCCNT;
-        if (mode == CYAN_TEST_REVERSED) {
-            tph_fire_one_column_reverse_sections(&cyan);
+        if (mode == CYAN_TEST_PER_NOZZLE) {
+            tph_fire_one_column_ce_per_nozzle(&cyan);
         } else {
-            tph_fire_one_column(mode == CYAN_TEST_NORMAL ? &cyan : &blank);
+            tph_fire_one_column_ce_per_address(mode == CYAN_TEST_NORMAL ? &cyan : &blank);
         }
         const uint32_t cycles = DWT_CYCCNT - start_cycles;
         if (mode != CYAN_TEST_BLANK) {
@@ -1412,8 +1430,8 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
     }
     for (unsigned mode = 0; mode < CYAN_TEST_BLANK; ++mode) {
         const unsigned count = stats[mode].columns;
-        BLOCK_LOGI("CYAN_SECTION_ORDER_STATS mode=%s columns=%u min_cycles=%lu avg_cycles=%lu max_cycles=%lu\r\n",
-                   mode == CYAN_TEST_REVERSED ? "reversed" : "normal", count,
+        BLOCK_LOGI("CYAN_CE_GATE_STATS mode=%s columns=%u min_cycles=%lu avg_cycles=%lu max_cycles=%lu\r\n",
+                   mode == CYAN_TEST_PER_NOZZLE ? "per_nozzle" : "per_address", count,
                    (unsigned long)(count ? stats[mode].min_cycles : 0),
                    (unsigned long)(count ? stats[mode].total_cycles / count : 0),
                    (unsigned long)stats[mode].max_cycles);
@@ -1421,14 +1439,14 @@ static void sweep_color_blocks_line(uint32_t row_idx) {
 }
 
 // ============================================================================
-// 【测试入口】青色 S 分段执行顺序对照
+// 【测试入口】青色 CE 关断粒度对照
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING CYAN SECTION ORDER TEST    \r\n");
+    BLOCK_LOGI("   STARTING CYAN CE GATE TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
-    BLOCK_LOGI("CYAN_SECTION_ORDER order=NORMAL,REVERSED,REVERSED,NORMAL normal=S1-S4 reversed=S4-S1 nozzles=200\r\n");
+    BLOCK_LOGI("CYAN_CE_GATE order=ADDRESS,NOZZLE,NOZZLE,ADDRESS address_first=1 nozzles=200\r\n");
 
     dwt_delay_init(); 
     tph_gpio_init();
