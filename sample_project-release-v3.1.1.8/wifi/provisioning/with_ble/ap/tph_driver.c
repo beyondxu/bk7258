@@ -1319,44 +1319,50 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
 }
 
 enum {
-    SETTLE_TEST_COLUMNS = 1180,
-    SETTLE_TEST_MARGIN = 20,
-    SETTLE_TEST_CELL_COLUMNS = 285,
-    SETTLE_TEST_INK_COLUMNS = 225,
-    SETTLE_TEST_RAMP_STEPS = 200,
-    SETTLE_TEST_STEP_PER_COLUMN = 6,
-    SETTLE_TEST_SETTLE_US = 1000,
-    SETTLE_TEST_RETURN_STEPS = 2 * SETTLE_TEST_RAMP_STEPS + SETTLE_TEST_COLUMNS * SETTLE_TEST_STEP_PER_COLUMN
+    ADDR_GROUP_TEST_COLUMNS = 1180,
+    ADDR_GROUP_TEST_MARGIN = 20,
+    ADDR_GROUP_TEST_CELL_COLUMNS = 190,
+    ADDR_GROUP_TEST_INK_COLUMNS = 155,
+    ADDR_GROUP_TEST_RAMP_STEPS = 200,
+    ADDR_GROUP_TEST_STEP_PER_COLUMN = 6,
+    ADDR_GROUP_TEST_ADDRESSES = 25,
+    ADDR_GROUP_TEST_GROUP_SIZE = 5,
+    ADDR_GROUP_TEST_GROUPS = ADDR_GROUP_TEST_ADDRESSES / ADDR_GROUP_TEST_GROUP_SIZE,
+    ADDR_GROUP_TEST_RETURN_STEPS = 2 * ADDR_GROUP_TEST_RAMP_STEPS + ADDR_GROUP_TEST_COLUMNS * ADDR_GROUP_TEST_STEP_PER_COLUMN
 };
 
-static void sweep_cyan_carriage_settle_test(void)
+static void sweep_cyan_address_group_test(void)
 {
     const TphTestColumn_t blank = {0};
-    TphTestColumn_t full = {0};
-    memset(full.c_data, 0xFF, sizeof(full.c_data));
+    TphTestColumn_t patterns[1 + ADDR_GROUP_TEST_GROUPS] = {0};
+    memset(patterns[0].c_data, 0xFF, sizeof(patterns[0].c_data));
+    for (unsigned section = 0; section < 4; ++section) {
+        for (unsigned addr = 0; addr < ADDR_GROUP_TEST_ADDRESSES; ++addr) {
+            const unsigned panel = 1 + addr / ADDR_GROUP_TEST_GROUP_SIZE;
+            // Each address selects an adjacent D1/D2 pair within this section.
+            const unsigned bit = 2 * (section * ADDR_GROUP_TEST_ADDRESSES + addr);
+            patterns[panel].c_data[bit / 8] |= 0x03u << (bit % 8);
+        }
+    }
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
-    for (unsigned step = 0; step < SETTLE_TEST_RAMP_STEPS; ++step) {
-        const unsigned delay = 1000 - (700 * step / SETTLE_TEST_RAMP_STEPS);
+    for (unsigned step = 0; step < ADDR_GROUP_TEST_RAMP_STEPS; ++step) {
+        const unsigned delay = 1000 - (700 * step / ADDR_GROUP_TEST_RAMP_STEPS);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < SETTLE_TEST_COLUMNS; ++col) {
-        const bool in_pattern = col >= SETTLE_TEST_MARGIN;
-        const unsigned offset = in_pattern ? col - SETTLE_TEST_MARGIN : 0;
-        const unsigned cell = offset / SETTLE_TEST_CELL_COLUMNS;
-        const bool has_ink = in_pattern && cell < 4 &&
-                             offset % SETTLE_TEST_CELL_COLUMNS < SETTLE_TEST_INK_COLUMNS;
-        // Apply the extra wait immediately before firing, including the first ink column.
-        if (has_ink && (cell == 1 || cell == 2)) {
-            print_delay_us(SETTLE_TEST_SETTLE_US);
-        }
-        tph_fire_one_column(has_ink ? &full : &blank);
-        for (unsigned step = 0; step < SETTLE_TEST_STEP_PER_COLUMN; ++step) {
+    for (uint32_t col = 0; col < ADDR_GROUP_TEST_COLUMNS; ++col) {
+        const bool in_pattern = col >= ADDR_GROUP_TEST_MARGIN;
+        const unsigned offset = in_pattern ? col - ADDR_GROUP_TEST_MARGIN : 0;
+        const unsigned cell = offset / ADDR_GROUP_TEST_CELL_COLUMNS;
+        const bool has_ink = in_pattern && cell <= ADDR_GROUP_TEST_GROUPS &&
+                             offset % ADDR_GROUP_TEST_CELL_COLUMNS < ADDR_GROUP_TEST_INK_COLUMNS;
+        tph_fire_one_column(has_ink ? &patterns[cell] : &blank);
+        for (unsigned step = 0; step < ADDR_GROUP_TEST_STEP_PER_COLUMN; ++step) {
             GPIO_UP(TPH_MOT_STEP);
             print_delay_us(4);
             GPIO_DOWN(TPH_MOT_STEP);
@@ -1364,8 +1370,8 @@ static void sweep_cyan_carriage_settle_test(void)
         }
     }
 
-    for (unsigned step = 0; step < SETTLE_TEST_RAMP_STEPS; ++step) {
-        const unsigned delay = 300 + (700 * step / SETTLE_TEST_RAMP_STEPS);
+    for (unsigned step = 0; step < ADDR_GROUP_TEST_RAMP_STEPS; ++step) {
+        const unsigned delay = 300 + (700 * step / ADDR_GROUP_TEST_RAMP_STEPS);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
@@ -1373,12 +1379,12 @@ static void sweep_cyan_carriage_settle_test(void)
     }
 }
 
-static void return_from_cyan_carriage_settle_test(void)
+static void return_from_cyan_address_group_test(void)
 {
     GPIO_DOWN(TPH_MOT_DIR);
     print_delay_us(20);
-    for (unsigned step = 0; step < SETTLE_TEST_RETURN_STEPS; ++step) {
-        const unsigned remaining = SETTLE_TEST_RETURN_STEPS - 1 - step;
+    for (unsigned step = 0; step < ADDR_GROUP_TEST_RETURN_STEPS; ++step) {
+        const unsigned remaining = ADDR_GROUP_TEST_RETURN_STEPS - 1 - step;
         const unsigned ramp_step = step < remaining ? step : remaining;
         const unsigned delay = ramp_step < 400 ? 800 - 600 * ramp_step / 400 : 200;
         GPIO_UP(TPH_MOT_STEP);
@@ -1389,16 +1395,15 @@ static void return_from_cyan_carriage_settle_test(void)
 }
 
 // ============================================================================
-// 【测试入口】青色字车步进后等待对比
+// 【测试入口】青色地址分组对比
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING CYAN CARRIAGE SETTLE TEST   \r\n");
+    BLOCK_LOGI("   STARTING CYAN ADDRESS GROUP TEST    \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
-    BLOCK_LOGI("CYAN_CARRIAGE_SETTLE order=A,B,B,A nozzles=200 ink_cols=%u steps_per_col=%u extra_wait_us=%u\r\n",
-               (unsigned)SETTLE_TEST_INK_COLUMNS, (unsigned)SETTLE_TEST_STEP_PER_COLUMN,
-               (unsigned)SETTLE_TEST_SETTLE_US);
+    BLOCK_LOGI("CYAN_ADDR_GROUP order=FULL,1-5,6-10,11-15,16-20,21-25 nozzles=200,40,40,40,40,40 ink_cols=%u steps_per_col=%u\r\n",
+               (unsigned)ADDR_GROUP_TEST_INK_COLUMNS, (unsigned)ADDR_GROUP_TEST_STEP_PER_COLUMN);
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1423,8 +1428,8 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    sweep_cyan_carriage_settle_test();
-    return_from_cyan_carriage_settle_test();
+    sweep_cyan_address_group_test();
+    return_from_cyan_address_group_test();
 
     paper_advance_one_line(5000); 
 
