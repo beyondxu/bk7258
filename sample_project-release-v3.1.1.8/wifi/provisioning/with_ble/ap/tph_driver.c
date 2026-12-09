@@ -1227,11 +1227,20 @@ void test_step1_pure_magenta_heart(void) {
 // ============================================================================
 // ★ 100% 原厂逐点打火算法 (锁存顺序完全保持原样) ★
 // ============================================================================
-__IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
+typedef struct {
+    uint32_t cycles[25];
+    uint8_t cyan_mask[25];
+} CyanAddressTrace;
+
+static inline __attribute__((always_inline)) void fire_column_with_address_trace(
+    const TphTestColumn_t *col_data, CyanAddressTrace *trace)
+{
 
     GPIO_UP(PIN_TPH_CE);
 
     for (uint8_t addr = 0; addr < 25; addr++) {
+        const uint32_t start_cycles = trace ? DWT_CYCCNT : 0;
+        uint8_t cyan_mask = 0;
 		GPIO_UP(PIN_TPH_CE);
 
         // A. 建立地址 A1-A7
@@ -1267,6 +1276,9 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D1);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
+               if (trace) {
+                   cyan_mask |= 1u << (2 * section + 0);
+               }
             } else GPIO_DOWN(PIN_TPH_D1);
 
             if (c_o) {
@@ -1275,6 +1287,9 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
                GPIO_DOWN(s_pins[section]); print_delay_us(2); 
                GPIO_DOWN(PIN_TPH_D2);     print_delay_us(1);
                GPIO_UP(s_pins[section]);
+               if (trace) {
+                   cyan_mask |= 1u << (2 * section + 1);
+               }
             } else GPIO_DOWN(PIN_TPH_D2);
 
             if (m_e) {
@@ -1312,51 +1327,75 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
         }
 		GPIO_DOWN(PIN_TPH_CE);
 
-        print_delay_us(20); 
+        print_delay_us(20);
+        if (trace) {
+            trace->cycles[addr] = DWT_CYCCNT - start_cycles;
+            trace->cyan_mask[addr] = cyan_mask;
+        }
     }
 
     GPIO_DOWN(PIN_TPH_CE);
 }
 
+__IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data)
+{
+    fire_column_with_address_trace(col_data, NULL);
+}
+
+static __IRAM_SEC void fire_cyan_traced_column(const TphTestColumn_t *col_data,
+                                              CyanAddressTrace *trace)
+{
+    fire_column_with_address_trace(col_data, trace);
+}
+
 enum {
-    SETTLE_TEST_COLUMNS = 1180,
-    SETTLE_TEST_MARGIN = 20,
-    SETTLE_TEST_CELL_COLUMNS = 285,
-    SETTLE_TEST_INK_COLUMNS = 225,
-    SETTLE_TEST_RAMP_STEPS = 200,
-    SETTLE_TEST_STEP_PER_COLUMN = 6,
-    SETTLE_TEST_SETTLE_US = 1000,
-    SETTLE_TEST_RETURN_STEPS = 2 * SETTLE_TEST_RAMP_STEPS + SETTLE_TEST_COLUMNS * SETTLE_TEST_STEP_PER_COLUMN
+    TRACE_TEST_COLUMNS = 1180,
+    TRACE_TEST_MARGIN = 20,
+    TRACE_TEST_CELL_COLUMNS = 285,
+    TRACE_TEST_INK_COLUMNS = 225,
+    TRACE_TEST_RAMP_STEPS = 200,
+    TRACE_TEST_STEP_PER_COLUMN = 6,
+    TRACE_TEST_RETURN_STEPS = 2 * TRACE_TEST_RAMP_STEPS + TRACE_TEST_COLUMNS * TRACE_TEST_STEP_PER_COLUMN
 };
 
-static void sweep_cyan_carriage_settle_test(void)
+static const unsigned cyan_trace_columns[] = {
+    TRACE_TEST_MARGIN + TRACE_TEST_INK_COLUMNS / 2,
+    TRACE_TEST_MARGIN + TRACE_TEST_CELL_COLUMNS + TRACE_TEST_INK_COLUMNS / 2,
+    TRACE_TEST_MARGIN + 3 * TRACE_TEST_CELL_COLUMNS + TRACE_TEST_INK_COLUMNS / 2,
+};
+
+enum { CYAN_TRACE_SAMPLES = sizeof(cyan_trace_columns) / sizeof(cyan_trace_columns[0]) };
+
+static void sweep_cyan_address_trace_test(CyanAddressTrace traces[CYAN_TRACE_SAMPLES])
 {
     const TphTestColumn_t blank = {0};
     TphTestColumn_t full = {0};
     memset(full.c_data, 0xFF, sizeof(full.c_data));
+    unsigned sample = 0;
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
-    for (unsigned step = 0; step < SETTLE_TEST_RAMP_STEPS; ++step) {
-        const unsigned delay = 1000 - (700 * step / SETTLE_TEST_RAMP_STEPS);
+    for (unsigned step = 0; step < TRACE_TEST_RAMP_STEPS; ++step) {
+        const unsigned delay = 1000 - (700 * step / TRACE_TEST_RAMP_STEPS);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < SETTLE_TEST_COLUMNS; ++col) {
-        const bool in_pattern = col >= SETTLE_TEST_MARGIN;
-        const unsigned offset = in_pattern ? col - SETTLE_TEST_MARGIN : 0;
-        const unsigned cell = offset / SETTLE_TEST_CELL_COLUMNS;
+    for (uint32_t col = 0; col < TRACE_TEST_COLUMNS; ++col) {
+        const bool in_pattern = col >= TRACE_TEST_MARGIN;
+        const unsigned offset = in_pattern ? col - TRACE_TEST_MARGIN : 0;
+        const unsigned cell = offset / TRACE_TEST_CELL_COLUMNS;
         const bool has_ink = in_pattern && cell < 4 &&
-                             offset % SETTLE_TEST_CELL_COLUMNS < SETTLE_TEST_INK_COLUMNS;
-        // Apply the extra wait immediately before firing, including the first ink column.
-        if (has_ink && (cell == 1 || cell == 2)) {
-            print_delay_us(SETTLE_TEST_SETTLE_US);
+                             offset % TRACE_TEST_CELL_COLUMNS < TRACE_TEST_INK_COLUMNS;
+        if (sample < CYAN_TRACE_SAMPLES && col == cyan_trace_columns[sample]) {
+            fire_cyan_traced_column(&full, &traces[sample]);
+            ++sample;
+        } else {
+            tph_fire_one_column(has_ink ? &full : &blank);
         }
-        tph_fire_one_column(has_ink ? &full : &blank);
-        for (unsigned step = 0; step < SETTLE_TEST_STEP_PER_COLUMN; ++step) {
+        for (unsigned step = 0; step < TRACE_TEST_STEP_PER_COLUMN; ++step) {
             GPIO_UP(TPH_MOT_STEP);
             print_delay_us(4);
             GPIO_DOWN(TPH_MOT_STEP);
@@ -1364,8 +1403,8 @@ static void sweep_cyan_carriage_settle_test(void)
         }
     }
 
-    for (unsigned step = 0; step < SETTLE_TEST_RAMP_STEPS; ++step) {
-        const unsigned delay = 300 + (700 * step / SETTLE_TEST_RAMP_STEPS);
+    for (unsigned step = 0; step < TRACE_TEST_RAMP_STEPS; ++step) {
+        const unsigned delay = 300 + (700 * step / TRACE_TEST_RAMP_STEPS);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
@@ -1373,12 +1412,12 @@ static void sweep_cyan_carriage_settle_test(void)
     }
 }
 
-static void return_from_cyan_carriage_settle_test(void)
+static void return_from_cyan_address_trace_test(void)
 {
     GPIO_DOWN(TPH_MOT_DIR);
     print_delay_us(20);
-    for (unsigned step = 0; step < SETTLE_TEST_RETURN_STEPS; ++step) {
-        const unsigned remaining = SETTLE_TEST_RETURN_STEPS - 1 - step;
+    for (unsigned step = 0; step < TRACE_TEST_RETURN_STEPS; ++step) {
+        const unsigned remaining = TRACE_TEST_RETURN_STEPS - 1 - step;
         const unsigned ramp_step = step < remaining ? step : remaining;
         const unsigned delay = ramp_step < 400 ? 800 - 600 * ramp_step / 400 : 200;
         GPIO_UP(TPH_MOT_STEP);
@@ -1389,16 +1428,16 @@ static void return_from_cyan_carriage_settle_test(void)
 }
 
 // ============================================================================
-// 【测试入口】青色字车步进后等待对比
+// 【测试入口】青色逐地址触发和周期记录
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING CYAN CARRIAGE SETTLE TEST   \r\n");
+    BLOCK_LOGI("   STARTING CYAN ADDRESS TRACE TEST   \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
-    BLOCK_LOGI("CYAN_CARRIAGE_SETTLE order=A,B,B,A nozzles=200 ink_cols=%u steps_per_col=%u extra_wait_us=%u\r\n",
-               (unsigned)SETTLE_TEST_INK_COLUMNS, (unsigned)SETTLE_TEST_STEP_PER_COLUMN,
-               (unsigned)SETTLE_TEST_SETTLE_US);
+    BLOCK_LOGI("CYAN_ADDRESS_TRACE samples=%u nozzles=200 ink_cols=%u steps_per_col=%u\r\n",
+               (unsigned)CYAN_TRACE_SAMPLES, (unsigned)TRACE_TEST_INK_COLUMNS,
+               (unsigned)TRACE_TEST_STEP_PER_COLUMN);
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1423,14 +1462,24 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    sweep_cyan_carriage_settle_test();
-    return_from_cyan_carriage_settle_test();
+    CyanAddressTrace traces[CYAN_TRACE_SAMPLES];
+    sweep_cyan_address_trace_test(traces);
+    return_from_cyan_address_trace_test();
 
     paper_advance_one_line(5000); 
 
     GPIO_UP(TPH_MOT_EN);   GPIO_DOWN(TPH_MOT_SLEEP);
     GPIO_UP(PAPER_MOT_EN); GPIO_DOWN(PAPER_MOT_SLEEP);
     tph_power_off();
+
+    for (unsigned sample = 0; sample < CYAN_TRACE_SAMPLES; ++sample) {
+        for (unsigned addr = 0; addr < 25; ++addr) {
+            const unsigned mask = traces[sample].cyan_mask[addr];
+            BLOCK_LOGI("CYAN_TRACE col=%u addr=%u code=0x%02X mask=0x%02X triggers=%u cycles=%u\r\n",
+                       cyan_trace_columns[sample], addr + 1, (unsigned)TPH_ADDR_TABLE[addr], mask,
+                       (unsigned)__builtin_popcount(mask), (unsigned)traces[sample].cycles[addr]);
+        }
+    }
 
     BLOCK_LOGI("==================================================\r\n");
     BLOCK_LOGI("      COLOR BLOCK TEST PRINTED COMPLETED!         \r\n");
