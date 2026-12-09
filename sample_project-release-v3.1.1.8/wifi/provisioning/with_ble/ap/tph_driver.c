@@ -1227,7 +1227,14 @@ void test_step1_pure_magenta_heart(void) {
 // ============================================================================
 // ★ 100% 原厂逐点打火算法 (锁存顺序完全保持原样) ★
 // ============================================================================
-__IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
+enum {
+    CYAN_ADDRESS_GAP_REF_US = 20,
+    CYAN_ADDRESS_GAP_LONG_US = 40,
+};
+
+static inline __attribute__((always_inline)) void fire_column_with_address_gap(
+    const TphTestColumn_t *col_data, uint32_t address_gap_us)
+{
 
     GPIO_UP(PIN_TPH_CE);
 
@@ -1312,24 +1319,34 @@ __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data) {
         }
 		GPIO_DOWN(PIN_TPH_CE);
 
-        print_delay_us(20); 
+        // Keep the post-column wait the same for both patterns.
+        print_delay_us(addr == 24 ? CYAN_ADDRESS_GAP_REF_US : address_gap_us);
     }
 
     GPIO_DOWN(PIN_TPH_CE);
 }
 
+__IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data)
+{
+    fire_column_with_address_gap(col_data, CYAN_ADDRESS_GAP_REF_US);
+}
+
+static __IRAM_SEC void fire_cyan_long_address_gap(const TphTestColumn_t *col_data)
+{
+    fire_column_with_address_gap(col_data, CYAN_ADDRESS_GAP_LONG_US);
+}
+
 enum {
-    SETTLE_TEST_COLUMNS = 1180,
-    SETTLE_TEST_MARGIN = 20,
-    SETTLE_TEST_CELL_COLUMNS = 285,
-    SETTLE_TEST_INK_COLUMNS = 225,
-    SETTLE_TEST_RAMP_STEPS = 200,
-    SETTLE_TEST_STEP_PER_COLUMN = 6,
-    SETTLE_TEST_SETTLE_US = 1000,
-    SETTLE_TEST_RETURN_STEPS = 2 * SETTLE_TEST_RAMP_STEPS + SETTLE_TEST_COLUMNS * SETTLE_TEST_STEP_PER_COLUMN
+    ADDRESS_GAP_TEST_COLUMNS = 1180,
+    ADDRESS_GAP_TEST_MARGIN = 20,
+    ADDRESS_GAP_TEST_CELL_COLUMNS = 285,
+    ADDRESS_GAP_TEST_INK_COLUMNS = 225,
+    ADDRESS_GAP_TEST_RAMP_STEPS = 200,
+    ADDRESS_GAP_TEST_STEP_PER_COLUMN = 6,
+    ADDRESS_GAP_TEST_RETURN_STEPS = 2 * ADDRESS_GAP_TEST_RAMP_STEPS + ADDRESS_GAP_TEST_COLUMNS * ADDRESS_GAP_TEST_STEP_PER_COLUMN
 };
 
-static void sweep_cyan_carriage_settle_test(void)
+static void sweep_cyan_address_gap_test(void)
 {
     const TphTestColumn_t blank = {0};
     TphTestColumn_t full = {0};
@@ -1337,26 +1354,26 @@ static void sweep_cyan_carriage_settle_test(void)
 
     GPIO_UP(TPH_MOT_DIR);
     print_delay_us(20);
-    for (unsigned step = 0; step < SETTLE_TEST_RAMP_STEPS; ++step) {
-        const unsigned delay = 1000 - (700 * step / SETTLE_TEST_RAMP_STEPS);
+    for (unsigned step = 0; step < ADDRESS_GAP_TEST_RAMP_STEPS; ++step) {
+        const unsigned delay = 1000 - (700 * step / ADDRESS_GAP_TEST_RAMP_STEPS);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < SETTLE_TEST_COLUMNS; ++col) {
-        const bool in_pattern = col >= SETTLE_TEST_MARGIN;
-        const unsigned offset = in_pattern ? col - SETTLE_TEST_MARGIN : 0;
-        const unsigned cell = offset / SETTLE_TEST_CELL_COLUMNS;
+    for (uint32_t col = 0; col < ADDRESS_GAP_TEST_COLUMNS; ++col) {
+        const bool in_pattern = col >= ADDRESS_GAP_TEST_MARGIN;
+        const unsigned offset = in_pattern ? col - ADDRESS_GAP_TEST_MARGIN : 0;
+        const unsigned cell = offset / ADDRESS_GAP_TEST_CELL_COLUMNS;
         const bool has_ink = in_pattern && cell < 4 &&
-                             offset % SETTLE_TEST_CELL_COLUMNS < SETTLE_TEST_INK_COLUMNS;
-        // Apply the extra wait immediately before firing, including the first ink column.
+                             offset % ADDRESS_GAP_TEST_CELL_COLUMNS < ADDRESS_GAP_TEST_INK_COLUMNS;
         if (has_ink && (cell == 1 || cell == 2)) {
-            print_delay_us(SETTLE_TEST_SETTLE_US);
+            fire_cyan_long_address_gap(&full);
+        } else {
+            tph_fire_one_column(has_ink ? &full : &blank);
         }
-        tph_fire_one_column(has_ink ? &full : &blank);
-        for (unsigned step = 0; step < SETTLE_TEST_STEP_PER_COLUMN; ++step) {
+        for (unsigned step = 0; step < ADDRESS_GAP_TEST_STEP_PER_COLUMN; ++step) {
             GPIO_UP(TPH_MOT_STEP);
             print_delay_us(4);
             GPIO_DOWN(TPH_MOT_STEP);
@@ -1364,8 +1381,8 @@ static void sweep_cyan_carriage_settle_test(void)
         }
     }
 
-    for (unsigned step = 0; step < SETTLE_TEST_RAMP_STEPS; ++step) {
-        const unsigned delay = 300 + (700 * step / SETTLE_TEST_RAMP_STEPS);
+    for (unsigned step = 0; step < ADDRESS_GAP_TEST_RAMP_STEPS; ++step) {
+        const unsigned delay = 300 + (700 * step / ADDRESS_GAP_TEST_RAMP_STEPS);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
@@ -1373,12 +1390,12 @@ static void sweep_cyan_carriage_settle_test(void)
     }
 }
 
-static void return_from_cyan_carriage_settle_test(void)
+static void return_from_cyan_address_gap_test(void)
 {
     GPIO_DOWN(TPH_MOT_DIR);
     print_delay_us(20);
-    for (unsigned step = 0; step < SETTLE_TEST_RETURN_STEPS; ++step) {
-        const unsigned remaining = SETTLE_TEST_RETURN_STEPS - 1 - step;
+    for (unsigned step = 0; step < ADDRESS_GAP_TEST_RETURN_STEPS; ++step) {
+        const unsigned remaining = ADDRESS_GAP_TEST_RETURN_STEPS - 1 - step;
         const unsigned ramp_step = step < remaining ? step : remaining;
         const unsigned delay = ramp_step < 400 ? 800 - 600 * ramp_step / 400 : 200;
         GPIO_UP(TPH_MOT_STEP);
@@ -1389,16 +1406,17 @@ static void return_from_cyan_carriage_settle_test(void)
 }
 
 // ============================================================================
-// 【测试入口】青色字车步进后等待对比
+// 【测试入口】青色相邻地址 CE 低电平等待对比
 // ============================================================================
 void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("==================================================\r\n");
-    BLOCK_LOGI("   STARTING CYAN CARRIAGE SETTLE TEST   \r\n");
+    BLOCK_LOGI("   STARTING CYAN ADDRESS GAP TEST   \r\n");
     BLOCK_LOGI("==================================================\r\n");
 
-    BLOCK_LOGI("CYAN_CARRIAGE_SETTLE order=A,B,B,A nozzles=200 ink_cols=%u steps_per_col=%u extra_wait_us=%u\r\n",
-               (unsigned)SETTLE_TEST_INK_COLUMNS, (unsigned)SETTLE_TEST_STEP_PER_COLUMN,
-               (unsigned)SETTLE_TEST_SETTLE_US);
+    BLOCK_LOGI("CYAN_ADDRESS_GAP order=REF,LONG,LONG,REF nozzles=200 ink_cols=%u steps_per_col=%u ref_gap_us=%u long_gap_us=%u final_gap_us=%u\r\n",
+               (unsigned)ADDRESS_GAP_TEST_INK_COLUMNS, (unsigned)ADDRESS_GAP_TEST_STEP_PER_COLUMN,
+               (unsigned)CYAN_ADDRESS_GAP_REF_US, (unsigned)CYAN_ADDRESS_GAP_LONG_US,
+               (unsigned)CYAN_ADDRESS_GAP_REF_US);
 
     dwt_delay_init(); 
     tph_gpio_init();
@@ -1423,8 +1441,8 @@ void print_magenta_vs_yellow_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    sweep_cyan_carriage_settle_test();
-    return_from_cyan_carriage_settle_test();
+    sweep_cyan_address_gap_test();
+    return_from_cyan_address_gap_test();
 
     paper_advance_one_line(5000); 
 
