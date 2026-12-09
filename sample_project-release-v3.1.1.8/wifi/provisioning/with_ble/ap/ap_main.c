@@ -317,8 +317,7 @@ int main(void)
        //  run_full_printer_demo();
       // print_50x50mm_test_pattern();
 		 //  print_50x50mm_real_photo();
-		  // print_real_icon_demo();
-		   print_magenta_vs_yellow_demo();
+		  print_real_icon_demo();
 
 		   //  rtos_delay_milliseconds(5000); // 震动100ms
         //    motor_close(PWM_MOTOR_CH_3);

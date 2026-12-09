@@ -1014,6 +1014,8 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
+    PHOTO_ARRAY_LOGI("HEART_COMPARE heart=M+Y background=C50 border=CMY passes=6\r\n");
+
     // 构建爱心图案
     build_real_icon_image();
 
