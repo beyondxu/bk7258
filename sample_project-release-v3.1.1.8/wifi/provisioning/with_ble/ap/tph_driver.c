@@ -952,7 +952,7 @@ void old_generate_icon_from_memoryx(uint32_t row_idx, uint32_t col_idx, TphTestC
 // 3. 扫掠与归位
 // ============================================================================
 static void sweep_50mm_icon_line(
-    uint32_t row_idx, void (*render)(uint32_t, uint32_t, TphTestColumn_t *))
+    uint32_t row_idx, unsigned columns, void (*render)(uint32_t, uint32_t, TphTestColumn_t *))
 {
     TphTestColumn_t col_data;
 
@@ -967,7 +967,7 @@ static void sweep_50mm_icon_line(
         print_delay_us(delay);
     }
 
-    for (uint32_t col = 0; col < 1222; col++) {
+    for (uint32_t col = 0; col < columns; col++) {
         render(row_idx, col, &col_data);
         tph_fire_one_column(&col_data);
 
@@ -988,15 +988,16 @@ static void sweep_50mm_icon_line(
     }
 }
 
-static void carriage_return_50mm_home_icon(void) {
+static void carriage_return_50mm_home_icon(unsigned columns) {
     GPIO_DOWN(TPH_MOT_DIR);
     print_delay_us(20);
 
-    uint32_t total_return_steps = 7732;
+    const uint32_t total_return_steps = 400 + 6 * columns;
+    const uint32_t decel_start = total_return_steps - 400;
     for (uint32_t i = 0; i < total_return_steps; i++) {
         uint32_t delay = 200; 
         if (i < 400) delay = 800 - (600 * i / 400);
-        else if (i > 7332) delay = 200 + (600 * (i - 7332) / 400);
+        else if (i > decel_start) delay = 200 + (600 * (i - decel_start) / 400);
 
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
@@ -1101,19 +1102,31 @@ static void enable_icon_heater_after_feed(void)
     }
 }
 
-enum { HEART_INTERLACE_SHIFT_ROWS = 24, HEART_INTERLACE_HALF_STEPS = 47 };
+enum {
+    HEART_INTERLACE_SHIFT_ROWS = 24,
+    HEART_INTERLACE_HALF_STEPS = 47,
+    HEART_IMAGE_COLUMNS = 1180,
+    HEART_X_PITCH_CENTI_UM = 4233,
+    HEART_SCAN_COLUMNS = HEART_IMAGE_COLUMNS + 43,
+};
+
+static unsigned heart_domain_delay_columns(unsigned domain)
+{
+    const uint32_t distance = map_domain_x[0] - map_domain_x[domain];
+    return (distance + HEART_X_PITCH_CENTI_UM / 2) / HEART_X_PITCH_CENTI_UM;
+}
 
 static bool heart_interlace_pixel(const uint8_t *image, int x, unsigned paper_row,
                                   int src_y, unsigned phase)
 {
-    if (x < 0 || x >= 1180) {
+    if (x < 0 || x >= HEART_IMAGE_COLUMNS) {
         return false;
     }
     if (paper_row >= HEART_INTERLACE_SHIFT_ROWS &&
         (((unsigned)x / 2 + paper_row) & 1u) != phase) {
         return false;
     }
-    return get_icon_pixel(image, x * SRC_IMG_WIDTH / 1180, src_y);
+    return get_icon_pixel(image, x * SRC_IMG_WIDTH / HEART_IMAGE_COLUMNS, src_y);
 }
 
 static void render_interlaced_heart_column(uint32_t scan, uint32_t column, TphTestColumn_t *data)
@@ -1130,17 +1143,18 @@ static void render_interlaced_heart_column(uint32_t scan, uint32_t column, TphTe
         const unsigned paper_row = first_paper_row + physical_row;
         const unsigned src_y = paper_row * SRC_IMG_HEIGHT / 1200;
         const unsigned slot = map_row_slot[physical_row];
-        const unsigned bit = 2 * ((slot % 4) * 25 + slot / 4) + map_row_pair_bit[physical_row];
+        const unsigned pair = map_row_pair_bit[physical_row];
+        const unsigned bit = 2 * ((slot % 4) * 25 + slot / 4) + pair;
         const unsigned byte = bit / 8;
         const uint8_t mask = 1u << (bit % 8);
 
-        if (heart_interlace_pixel(g_icon_cyan, (int)column, paper_row, src_y, phase)) {
+        if (heart_interlace_pixel(g_icon_cyan, (int)column - (int)heart_domain_delay_columns(pair), paper_row, src_y, phase)) {
             data->c_data[byte] |= mask;
         }
-        if (heart_interlace_pixel(g_icon_magenta, (int)column - 12, paper_row, src_y, phase)) {
+        if (heart_interlace_pixel(g_icon_magenta, (int)column - (int)heart_domain_delay_columns(2 + pair), paper_row, src_y, phase)) {
             data->m_data[byte] |= mask;
         }
-        if (heart_interlace_pixel(g_icon_yellow, (int)column - 24, paper_row, src_y, phase)) {
+        if (heart_interlace_pixel(g_icon_yellow, (int)column - (int)heart_domain_delay_columns(4 + pair), paper_row, src_y, phase)) {
             data->y_data[byte] |= mask;
         }
     }
@@ -1155,9 +1169,12 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 cross_band=1 shift_rows=%u feed_half_steps=%u fault_confirm_us=%u u5_enabled=feed_only u4_during_feed=off\r\n",
+    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 cross_band=1 shift_rows=%u feed_half_steps=%u fault_confirm_us=%u u5_enabled=feed_only u4_during_feed=off x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
                      (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_INTERLACE_HALF_STEPS,
-                     (unsigned)HEART_FEED_FAULT_CONFIRM_US);
+                     (unsigned)HEART_FEED_FAULT_CONFIRM_US,
+                     heart_domain_delay_columns(0), heart_domain_delay_columns(1),
+                     heart_domain_delay_columns(2), heart_domain_delay_columns(3),
+                     heart_domain_delay_columns(4), heart_domain_delay_columns(5));
 
     // 构建爱心图案
     build_real_icon_image();
@@ -1181,7 +1198,7 @@ void print_real_icon_demo(void) {
             enable_icon_heater_after_feed();
         }
         PHOTO_ARRAY_LOGI("HEART_INTERLACE_SCAN band=%u subpass=%u\r\n", band + 1, phase + 1);
-        sweep_50mm_icon_line(scan, render_interlaced_heart_column);
+        sweep_50mm_icon_line(scan, HEART_SCAN_COLUMNS, render_interlaced_heart_column);
         disable_icon_heater_for_feed();
 
         // Disable only the carriage output bridge, preserving its translator phase.
@@ -1189,7 +1206,7 @@ void print_real_icon_demo(void) {
         feed_ok = heart_feed_paper(scan + 1, phase ? remaining_band_steps : HEART_INTERLACE_HALF_STEPS);
         GPIO_DOWN(TPH_MOT_EN);
         rtos_delay_milliseconds(10);
-        carriage_return_50mm_home_icon();
+        carriage_return_50mm_home_icon(HEART_SCAN_COLUMNS);
         if (!feed_ok) {
             break;
         }
@@ -1256,15 +1273,15 @@ void print_red_banding_test(void)
     bk_motor_gpio_config_init();
     start_icon_print_motion();
 
-    sweep_50mm_icon_line(0, render_red_banding_column);
+    sweep_50mm_icon_line(0, 1222, render_red_banding_column);
     disable_icon_heater_for_feed();
     bool feed_ok = heart_feed_paper(1, RED_BANDING_FEED_HALF_STEPS);
-    carriage_return_50mm_home_icon();
+    carriage_return_50mm_home_icon(1222);
     if (feed_ok) {
         enable_icon_heater_after_feed();
-        sweep_50mm_icon_line(1, render_red_banding_column);
+        sweep_50mm_icon_line(1, 1222, render_red_banding_column);
         disable_icon_heater_for_feed();
-        carriage_return_50mm_home_icon();
+        carriage_return_50mm_home_icon(1222);
         feed_ok = heart_feed_paper(0, 625);
     }
 
@@ -1422,7 +1439,7 @@ void test_step1_pure_magenta_heart(void) {
 
         paper_advance_one_line(2920); 
 
-        carriage_return_50mm_home_icon();
+        carriage_return_50mm_home_icon(1222);
     }
 
     paper_advance_one_line(5000); 
