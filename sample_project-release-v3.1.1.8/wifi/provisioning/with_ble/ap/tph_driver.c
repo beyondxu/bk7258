@@ -1112,7 +1112,8 @@ enum {
 
 static unsigned heart_domain_delay_columns(unsigned domain)
 {
-    const uint32_t distance = map_domain_x[0] - map_domain_x[domain];
+    // Use the sign verified by the left calibration panel on this sweep.
+    const uint32_t distance = map_domain_x[domain] - map_domain_x[5];
     return (distance + HEART_X_PITCH_CENTI_UM / 2) / HEART_X_PITCH_CENTI_UM;
 }
 
@@ -1169,7 +1170,7 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 cross_band=1 shift_rows=%u feed_half_steps=%u fault_confirm_us=%u u5_enabled=feed_only u4_during_feed=off x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
+    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 cross_band=1 shift_rows=%u feed_half_steps=%u fault_confirm_us=%u u5_enabled=feed_only u4_during_feed=off x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
                      (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_INTERLACE_HALF_STEPS,
                      (unsigned)HEART_FEED_FAULT_CONFIRM_US,
                      heart_domain_delay_columns(0), heart_domain_delay_columns(1),
