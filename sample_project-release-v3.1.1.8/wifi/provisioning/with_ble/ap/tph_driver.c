@@ -1175,24 +1175,50 @@ static void render_interlaced_heart_column(uint32_t scan, uint32_t column, TphTe
     }
 }
 
-void print_real_icon_demo(void) {
+enum { MY_DENSITY_BANDS = 3 };
+
+static void build_my_density_image(void)
+{
+    static const uint8_t panel_inks[] = {1, 2, 3, 2, 1};
+    memset(g_icon_cyan, 0, sizeof(g_icon_cyan));
+    memset(g_icon_magenta, 0, sizeof(g_icon_magenta));
+    memset(g_icon_yellow, 0, sizeof(g_icon_yellow));
+
+    for (unsigned y = 0; y < SRC_IMG_HEIGHT * MY_DENSITY_BANDS / 6; ++y) {
+        for (unsigned panel = 0; panel < sizeof(panel_inks); ++panel) {
+            const unsigned first_x = 9 + panel * 23;
+            for (unsigned x = first_x; x < first_x + 18; ++x) {
+                const unsigned pixel = y * SRC_IMG_WIDTH + x;
+                const uint8_t mask = 1u << (pixel % 8);
+                if (panel_inks[panel] & 1) {
+                    g_icon_magenta[pixel / 8] |= mask;
+                }
+                if (panel_inks[panel] & 2) {
+                    g_icon_yellow[pixel / 8] |= mask;
+                }
+            }
+        }
+    }
+}
+
+void print_my_density_test(void) {
     PHOTO_ARRAY_LOGI("==================================================\r\n");
-    PHOTO_ARRAY_LOGI("     STARTING PRINTING REAL COLOR HEART ICON      \r\n");
+    PHOTO_ARRAY_LOGI("     STARTING M/Y DENSITY COMPARISON      \r\n");
     PHOTO_ARRAY_LOGI("==================================================\r\n");
 
     dwt_delay_init();
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 cross_band=1 mask=balanced_pairs shift_rows=%u feed_half_steps=%u fault_confirm_us=%u u5_enabled=feed_only u4_during_feed=off x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
-                     (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_INTERLACE_HALF_STEPS,
+    PHOTO_ARRAY_LOGI("MY_DENSITY order=M,Y,MY,Y,M bands=%u scans_per_band=2 cross_band=1 mask=balanced_pairs shift_rows=%u feed_half_steps=%u fault_confirm_us=%u u5_enabled=feed_only u4_during_feed=off x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
+                     (unsigned)MY_DENSITY_BANDS, (unsigned)HEART_INTERLACE_SHIFT_ROWS,
+                     (unsigned)HEART_INTERLACE_HALF_STEPS,
                      (unsigned)HEART_FEED_FAULT_CONFIRM_US,
                      heart_domain_delay_columns(0), heart_domain_delay_columns(1),
                      heart_domain_delay_columns(2), heart_domain_delay_columns(3),
                      heart_domain_delay_columns(4), heart_domain_delay_columns(5));
 
-    // 构建爱心图案
-    build_real_icon_image();
+    build_my_density_image();
 
     start_icon_print_motion();
 
@@ -1201,7 +1227,7 @@ void print_real_icon_demo(void) {
     unsigned prior_half_steps = 0;
     bool feed_ok = true;
     unsigned remaining_band_steps = 0;
-    for (unsigned scan = 0; scan < 12; ++scan) {
+    for (unsigned scan = 0; scan < 2 * MY_DENSITY_BANDS; ++scan) {
         const unsigned band = scan / 2;
         const unsigned phase = scan % 2;
         if (phase == 0) {
@@ -1212,7 +1238,7 @@ void print_real_icon_demo(void) {
         if (scan != 0) {
             enable_icon_heater_after_feed();
         }
-        PHOTO_ARRAY_LOGI("HEART_INTERLACE_SCAN band=%u subpass=%u\r\n", band + 1, phase + 1);
+        PHOTO_ARRAY_LOGI("MY_DENSITY_SCAN band=%u subpass=%u\r\n", band + 1, phase + 1);
         sweep_50mm_icon_line(scan, HEART_SCAN_COLUMNS, render_interlaced_heart_column);
         disable_icon_heater_for_feed();
 
@@ -1237,7 +1263,7 @@ void print_real_icon_demo(void) {
     tph_power_off();
 
     PHOTO_ARRAY_LOGI("==================================================\r\n");
-    PHOTO_ARRAY_LOGI("HEART_PRINT_END status=%s\r\n", feed_ok ? "complete" : "paper_feed_fault");
+    PHOTO_ARRAY_LOGI("MY_DENSITY_END status=%s\r\n", feed_ok ? "complete" : "paper_feed_fault");
     PHOTO_ARRAY_LOGI("==================================================\r\n");
 }
 
