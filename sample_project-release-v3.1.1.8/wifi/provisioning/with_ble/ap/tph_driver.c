@@ -2,6 +2,7 @@
 #include "motor_sdk_driver.h"
 #include <stdio.h>
 #include "modules/pm.h"
+#include "../../../../bluetooth/dm_gatt_server/ap/app_bluetooth/gatt/printer/printer_nozzle_table.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -950,7 +951,9 @@ void old_generate_icon_from_memoryx(uint32_t row_idx, uint32_t col_idx, TphTestC
 // ============================================================================
 // 3. 扫掠与归位
 // ============================================================================
-static void sweep_50mm_icon_line(uint32_t row_idx) {
+static void sweep_50mm_icon_line(
+    uint32_t row_idx, void (*render)(uint32_t, uint32_t, TphTestColumn_t *))
+{
     TphTestColumn_t col_data;
 
     GPIO_UP(TPH_MOT_DIR);
@@ -965,7 +968,7 @@ static void sweep_50mm_icon_line(uint32_t row_idx) {
     }
 
     for (uint32_t col = 0; col < 1222; col++) {
-        generate_icon_from_memory(row_idx, col, &col_data);
+        render(row_idx, col, &col_data);
         tph_fire_one_column(&col_data);
 
         for (int m = 0; m < 6; m++) {
@@ -1048,12 +1051,56 @@ static bool heart_feed_paper(unsigned pass, unsigned steps)
     return true;
 }
 
+static void start_icon_print_motion(void)
+{
+    tph_power_on();
+    rtos_delay_milliseconds(100);
+
+    GPIO_UP(TPH_MOT_MS1); GPIO_UP(TPH_MOT_MS2); GPIO_UP(TPH_MOT_MS3);
+    GPIO_UP(TPH_MOT_SLEEP);
+    print_delay_us(100);
+    GPIO_UP(TPH_MOT_RES);
+    GPIO_DOWN(TPH_MOT_EN);
+
+    rtos_delay_milliseconds(50);
+
+    bk_motor_set_microstep(0, MODE_HALF_STEP);
+    bk_motor_set_state(0, 1);
+
+    rtos_delay_milliseconds(10);
+}
+
+static void disable_icon_heater_for_feed(void)
+{
+    // Put the head signals in their power-down state. U5 shares the boost
+    // supply, so leave the boost and the head logic supply enabled.
+    GPIO_DOWN(PIN_TPH_CE);
+    for (unsigned bit = 0; bit < 7; ++bit) {
+        GPIO_DOWN(a_pins[bit]);
+    }
+    for (unsigned section = 0; section < 4; ++section) {
+        GPIO_DOWN(s_pins[section]);
+    }
+    print_delay_us(1);
+    GPIO_DOWN(PIN_TPH_ENABLE);
+    rtos_delay_milliseconds(10);
+}
+
+static void enable_icon_heater_after_feed(void)
+{
+    GPIO_UP(PIN_TPH_ENABLE);
+    rtos_delay_milliseconds(10);
+    for (unsigned section = 0; section < 4; ++section) {
+        GPIO_UP(s_pins[section]);
+    }
+}
+
 void print_real_icon_demo(void) {
     PHOTO_ARRAY_LOGI("==================================================\r\n");
     PHOTO_ARRAY_LOGI("     STARTING PRINTING REAL COLOR HEART ICON      \r\n");
     PHOTO_ARRAY_LOGI("==================================================\r\n");
 
-    dwt_delay_init(); 
+    dwt_delay_init();
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
@@ -1063,21 +1110,7 @@ void print_real_icon_demo(void) {
     // 构建爱心图案
     build_real_icon_image();
 
-    tph_power_on(); 
-    rtos_delay_milliseconds(100); 
-
-    GPIO_UP(TPH_MOT_MS1); GPIO_UP(TPH_MOT_MS2); GPIO_UP(TPH_MOT_MS3);
-    GPIO_UP(TPH_MOT_SLEEP);
-    print_delay_us(100);
-    GPIO_UP(TPH_MOT_RES);
-    GPIO_DOWN(TPH_MOT_EN); 
-
-    rtos_delay_milliseconds(50); 
-
-    bk_motor_set_microstep(0, MODE_HALF_STEP);
-    bk_motor_set_state(0, 1);
-
-    rtos_delay_milliseconds(10);
+    start_icon_print_motion();
 
     // One half step advances as far as eight 1/16 microsteps.
     enum { U5_STEP_RATIO = 8, LEGACY_PASS_STEPS = 3150, LEGACY_EJECT_STEPS = 5000 };
@@ -1085,27 +1118,12 @@ void print_real_icon_demo(void) {
     bool feed_ok = true;
     for (unsigned row = 0; row < 6; ++row) {
         if (row != 0) {
-            GPIO_UP(PIN_TPH_ENABLE);
-            rtos_delay_milliseconds(10);
-            for (unsigned section = 0; section < 4; ++section) {
-                GPIO_UP(s_pins[section]);
-            }
+            enable_icon_heater_after_feed();
         }
         PHOTO_ARRAY_LOGI("Printing Heart Pass %u/6...\r\n", row + 1);
-        sweep_50mm_icon_line(row);
+        sweep_50mm_icon_line(row, generate_icon_from_memory);
 
-        // Put the head signals in their power-down state. U5 shares the boost
-        // supply, so leave the boost and the head logic supply enabled.
-        GPIO_DOWN(PIN_TPH_CE);
-        for (unsigned bit = 0; bit < 7; ++bit) {
-            GPIO_DOWN(a_pins[bit]);
-        }
-        for (unsigned section = 0; section < 4; ++section) {
-            GPIO_DOWN(s_pins[section]);
-        }
-        print_delay_us(1);
-        GPIO_DOWN(PIN_TPH_ENABLE);
-        rtos_delay_milliseconds(10);
+        disable_icon_heater_for_feed();
         PHOTO_ARRAY_LOGI("HEART_FEED_POWER pass=%u vp_en=%u\r\n", row + 1,
                          (unsigned)bk_gpio_get_output(PIN_TPH_ENABLE));
 
@@ -1131,6 +1149,70 @@ void print_real_icon_demo(void) {
     PHOTO_ARRAY_LOGI("==================================================\r\n");
 }
 
+
+enum {
+    RED_BANDING_ROW_SHIFT = 24,
+    RED_BANDING_FEED_HALF_STEPS = 47, // 24 * 3150 / (200 * 8), rounded.
+    RED_BANDING_LEFT = 100,
+    RED_BANDING_RIGHT = 650,
+    RED_BANDING_WIDTH = 400,
+};
+
+static void render_red_banding_column(uint32_t pass, uint32_t column, TphTestColumn_t *data)
+{
+    memset(data, 0, sizeof(*data));
+    const bool left = column >= RED_BANDING_LEFT &&
+                      column < RED_BANDING_LEFT + RED_BANDING_WIDTH;
+    const bool right = column >= RED_BANDING_RIGHT &&
+                       column < RED_BANDING_RIGHT + RED_BANDING_WIDTH;
+    if ((!left && !right) || (pass && !right)) {
+        return;
+    }
+
+    // Assign each right-hand pixel to one of two scans, using different nozzle
+    // rows for the same paper row. The left-hand panel uses only the first scan.
+    const unsigned shift = pass ? RED_BANDING_ROW_SHIFT : 0;
+    const unsigned column_pair = (column - (left ? RED_BANDING_LEFT : RED_BANDING_RIGHT)) / 2;
+    for (unsigned physical_row = RED_BANDING_ROW_SHIFT - shift;
+         physical_row < 200 - shift; ++physical_row) {
+        const unsigned paper_row = physical_row + shift;
+        if (right && ((column_pair + paper_row) & 1u) != pass) {
+            continue;
+        }
+        const unsigned slot = map_row_slot[physical_row];
+        const unsigned bit = 2 * ((slot % 4) * 25 + slot / 4) + map_row_pair_bit[physical_row];
+        const uint8_t mask = 1u << (bit % 8);
+        data->m_data[bit / 8] |= mask;
+        data->y_data[bit / 8] |= mask;
+    }
+}
+
+void print_red_banding_test(void)
+{
+    PHOTO_ARRAY_LOGI("RED_BANDING order=SINGLE,INTERLACED rows=176 columns=400 shift_rows=%u feed_half_steps=%u\r\n",
+                     (unsigned)RED_BANDING_ROW_SHIFT, (unsigned)RED_BANDING_FEED_HALF_STEPS);
+    dwt_delay_init();
+    tph_gpio_init();
+    bk_motor_gpio_config_init();
+    start_icon_print_motion();
+
+    sweep_50mm_icon_line(0, render_red_banding_column);
+    disable_icon_heater_for_feed();
+    bool feed_ok = heart_feed_paper(1, RED_BANDING_FEED_HALF_STEPS);
+    carriage_return_50mm_home_icon();
+    if (feed_ok) {
+        enable_icon_heater_after_feed();
+        sweep_50mm_icon_line(1, render_red_banding_column);
+        disable_icon_heater_for_feed();
+        carriage_return_50mm_home_icon();
+        feed_ok = heart_feed_paper(0, 625);
+    }
+
+    bk_motor_set_state(1, 0);
+    bk_motor_set_state(0, 0);
+    tph_power_off();
+    PHOTO_ARRAY_LOGI("RED_BANDING_END status=%s\r\n", feed_ok ? "complete" : "paper_feed_fault");
+}
 
 #define STEP1_LOGI(...) printf("[STEP1_PUR_M] " __VA_ARGS__)
 
