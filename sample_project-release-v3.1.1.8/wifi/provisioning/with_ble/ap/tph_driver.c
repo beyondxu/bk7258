@@ -1104,7 +1104,10 @@ static void enable_icon_heater_after_feed(void)
 
 enum {
     HEART_INTERLACE_SHIFT_ROWS = 49,
-    HEART_INTERLACE_HALF_STEPS = 96, // 49 * 3150 / (200 * 8), rounded.
+    HEART_INTERLACE_PHASES = 4,
+    HEART_INTERLACE_BANDS = 6,
+    HEART_LEGACY_FEED_STEPS = 3150,
+    HEART_FEED_STEP_RATIO = 8,
     HEART_IMAGE_COLUMNS = 1180,
     HEART_X_PITCH_CENTI_UM = 4233,
     HEART_SCAN_COLUMNS = HEART_IMAGE_COLUMNS + 43,
@@ -1117,18 +1120,29 @@ static unsigned heart_domain_delay_columns(unsigned domain)
     return (distance + HEART_X_PITCH_CENTI_UM / 2) / HEART_X_PITCH_CENTI_UM;
 }
 
-static unsigned heart_pixel_phase(unsigned x, unsigned paper_row)
+static uint32_t heart_pixel_group_hash(unsigned group, unsigned paper_row)
 {
-    if (paper_row < HEART_INTERLACE_SHIFT_ROWS) {
-        return 0;
-    }
-
-    // Mix each paper row and eight-column group, retaining one pixel per scan
-    // in each adjacent pair. All colors use the same paper coordinates.
-    uint32_t tile = (x / 8) * UINT32_C(0x9E3779B1) ^ paper_row * UINT32_C(0x85EBCA77);
+    uint32_t tile = group * UINT32_C(0x9E3779B1) ^ paper_row * UINT32_C(0x85EBCA77);
     tile ^= tile >> 16;
     tile *= UINT32_C(0x7FEB352D);
-    tile ^= tile >> 15;
+    return tile ^ (tile >> 15);
+}
+
+static unsigned heart_pixel_phase(unsigned x, unsigned paper_row, bool magenta)
+{
+    const unsigned overlap_phases = 1 + paper_row / HEART_INTERLACE_SHIFT_ROWS;
+    if (overlap_phases == 1) {
+        return 0;
+    }
+    if (magenta && overlap_phases > 2) {
+        const unsigned available = overlap_phases < HEART_INTERLACE_PHASES ?
+                                   overlap_phases : HEART_INTERLACE_PHASES;
+        // Give each available nozzle one position per adjacent column group.
+        const uint32_t tile = heart_pixel_group_hash(x / available, paper_row);
+        return (x + tile % available) % available;
+    }
+
+    const uint32_t tile = heart_pixel_group_hash(x / 8, paper_row);
     return ((tile >> ((x / 2) % 4)) ^ x) & 1u;
 }
 
@@ -1138,7 +1152,7 @@ static bool heart_interlace_pixel(const uint8_t *image, int x, unsigned paper_ro
     if (x < 0 || x >= HEART_IMAGE_COLUMNS) {
         return false;
     }
-    if (heart_pixel_phase((unsigned)x, paper_row) != phase) {
+    if (heart_pixel_phase((unsigned)x, paper_row, image == g_icon_magenta) != phase) {
         return false;
     }
     return get_icon_pixel(image, x * SRC_IMG_WIDTH / HEART_IMAGE_COLUMNS, src_y);
@@ -1147,8 +1161,8 @@ static bool heart_interlace_pixel(const uint8_t *image, int x, unsigned paper_ro
 static void render_interlaced_heart_column(uint32_t scan, uint32_t column, TphTestColumn_t *data)
 {
     memset(data, 0, sizeof(*data));
-    const unsigned phase = scan % 2;
-    const unsigned band = scan / 2;
+    const unsigned phase = scan % HEART_INTERLACE_PHASES;
+    const unsigned band = scan / HEART_INTERLACE_PHASES;
     const unsigned shift = phase * HEART_INTERLACE_SHIFT_ROWS;
 
     // The shifted scan also covers the leading rows of the next band.
@@ -1175,6 +1189,12 @@ static void render_interlaced_heart_column(uint32_t scan, uint32_t column, TphTe
     }
 }
 
+static unsigned heart_feed_position(unsigned paper_row)
+{
+    const unsigned denominator = 200 * HEART_FEED_STEP_RATIO;
+    return (paper_row * HEART_LEGACY_FEED_STEPS + denominator / 2) / denominator;
+}
+
 void print_real_icon_demo(void) {
     PHOTO_ARRAY_LOGI("==================================================\r\n");
     PHOTO_ARRAY_LOGI("     STARTING PRINTING REAL COLOR HEART ICON      \r\n");
@@ -1184,9 +1204,9 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 cross_band=1 mask=balanced_pairs shift_rows=%u feed_half_steps=%u fault_confirm_us=%u u5_enabled=feed_only u4_during_feed=off x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
-                     (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_INTERLACE_HALF_STEPS,
-                     (unsigned)HEART_FEED_FAULT_CONFIRM_US,
+    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=%u scans_per_band=%u magenta_phases=4 cy_phases=2 cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
+                     (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
+                     (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_FEED_FAULT_CONFIRM_US,
                      heart_domain_delay_columns(0), heart_domain_delay_columns(1),
                      heart_domain_delay_columns(2), heart_domain_delay_columns(3),
                      heart_domain_delay_columns(4), heart_domain_delay_columns(5));
@@ -1196,19 +1216,15 @@ void print_real_icon_demo(void) {
 
     start_icon_print_motion();
 
-    // One half step advances as far as eight 1/16 microsteps.
-    enum { U5_STEP_RATIO = 8, LEGACY_PASS_STEPS = 3150, LEGACY_EJECT_STEPS = 5000 };
-    unsigned prior_half_steps = 0;
     bool feed_ok = true;
-    unsigned remaining_band_steps = 0;
-    for (unsigned scan = 0; scan < 12; ++scan) {
-        const unsigned band = scan / 2;
-        const unsigned phase = scan % 2;
-        if (phase == 0) {
-            const unsigned half_steps = ((band + 1) * LEGACY_PASS_STEPS + U5_STEP_RATIO / 2) / U5_STEP_RATIO;
-            remaining_band_steps = half_steps - prior_half_steps - HEART_INTERLACE_HALF_STEPS;
-            prior_half_steps = half_steps;
-        }
+    unsigned prior_half_steps = 0;
+    for (unsigned scan = 0; scan < HEART_INTERLACE_BANDS * HEART_INTERLACE_PHASES; ++scan) {
+        const unsigned band = scan / HEART_INTERLACE_PHASES;
+        const unsigned phase = scan % HEART_INTERLACE_PHASES;
+        const unsigned next_row = phase + 1 == HEART_INTERLACE_PHASES ?
+                                  (band + 1) * 200 :
+                                  band * 200 + (phase + 1) * HEART_INTERLACE_SHIFT_ROWS;
+        const unsigned next_half_steps = heart_feed_position(next_row);
         if (scan != 0) {
             enable_icon_heater_after_feed();
         }
@@ -1218,7 +1234,8 @@ void print_real_icon_demo(void) {
 
         // Disable only the carriage output bridge, preserving its translator phase.
         GPIO_UP(TPH_MOT_EN);
-        feed_ok = heart_feed_paper(scan + 1, phase ? remaining_band_steps : HEART_INTERLACE_HALF_STEPS);
+        feed_ok = heart_feed_paper(scan + 1, next_half_steps - prior_half_steps);
+        prior_half_steps = next_half_steps;
         GPIO_DOWN(TPH_MOT_EN);
         rtos_delay_milliseconds(10);
         carriage_return_50mm_home_icon(HEART_SCAN_COLUMNS);
@@ -1229,7 +1246,7 @@ void print_real_icon_demo(void) {
 
     GPIO_UP(TPH_MOT_EN);
     if (feed_ok) {
-        feed_ok = heart_feed_paper(0, LEGACY_EJECT_STEPS / U5_STEP_RATIO);
+        feed_ok = heart_feed_paper(0, 625);
     }
 
     GPIO_DOWN(TPH_MOT_SLEEP);
