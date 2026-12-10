@@ -1291,6 +1291,61 @@ void print_red_banding_test(void)
     PHOTO_ARRAY_LOGI("RED_BANDING_END status=%s\r\n", feed_ok ? "complete" : "paper_feed_fault");
 }
 
+enum {
+    COLOR_DIRECTION_FIRST = 100,
+    COLOR_DIRECTION_SPACING = 355,
+    COLOR_DIRECTION_SECOND_BAR = 125,
+};
+
+static bool color_direction_pixel(int column, int delay, unsigned panel)
+{
+    const int x = column - delay - COLOR_DIRECTION_FIRST - (int)panel * COLOR_DIRECTION_SPACING;
+    return (x >= 0 && x < 30) ||
+           (x >= COLOR_DIRECTION_SECOND_BAR && x < COLOR_DIRECTION_SECOND_BAR + 85);
+}
+
+static void render_color_direction_column(uint32_t pass, uint32_t column, TphTestColumn_t *data)
+{
+    (void)pass;
+    memset(data, 0, sizeof(*data));
+    uint8_t *const planes[] = {data->c_data, data->m_data, data->y_data};
+    const unsigned max_delay = heart_domain_delay_columns(5);
+    for (unsigned domain = 0; domain < 6; ++domain) {
+        const int geometric = (int)heart_domain_delay_columns(domain);
+        const int delays[] = {(int)max_delay - geometric, (int)(max_delay / 2), geometric};
+        bool ink = false;
+        for (unsigned panel = 0; panel < 3; ++panel) {
+            ink |= color_direction_pixel((int)column, delays[panel], panel);
+        }
+        if (ink) {
+            const uint8_t mask = domain % 2 ? 0xAA : 0x55;
+            for (unsigned byte = 0; byte < 25; ++byte) {
+                planes[domain / 2][byte] |= mask;
+            }
+        }
+    }
+}
+
+void print_color_direction_test(void)
+{
+    PHOTO_ARRAY_LOGI("COLOR_X_DIRECTION order=REVERSE,ZERO,FORWARD bars=30,85 nozzles=200\r\n");
+    dwt_delay_init();
+    tph_gpio_init();
+    bk_motor_gpio_config_init();
+    start_icon_print_motion();
+
+    sweep_50mm_icon_line(0, HEART_SCAN_COLUMNS, render_color_direction_column);
+    disable_icon_heater_for_feed();
+    carriage_return_50mm_home_icon(HEART_SCAN_COLUMNS);
+    GPIO_UP(TPH_MOT_EN);
+    const bool feed_ok = heart_feed_paper(0, 625);
+
+    bk_motor_set_state(1, 0);
+    bk_motor_set_state(0, 0);
+    tph_power_off();
+    PHOTO_ARRAY_LOGI("COLOR_X_DIRECTION_END status=%s\r\n", feed_ok ? "complete" : "eject_fault");
+}
+
 #define STEP1_LOGI(...) printf("[STEP1_PUR_M] " __VA_ARGS__)
 
 #define SRC_IMG_WIDTH   128
