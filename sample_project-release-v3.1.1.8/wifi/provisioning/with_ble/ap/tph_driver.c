@@ -1017,6 +1017,8 @@ static bool heart_feed_paper(unsigned pass, unsigned steps)
 
     GPIO_DOWN(PAPER_MOT_STEP);
     GPIO_DOWN(PAPER_MOT_DIR);
+    GPIO_DOWN(PAPER_MOT_EN);
+    rtos_delay_milliseconds(10);
     PHOTO_ARRAY_LOGI("HEART_FEED_BEGIN pass=%u steps=%u ms3_gpio=%u nFAULT45=%d\r\n",
                      pass, steps, (unsigned)PAPER_MOT_MS3, bk_gpio_get_input(PAPER_MOT_nFA));
     print_delay_us(20);
@@ -1046,6 +1048,7 @@ static bool heart_feed_paper(unsigned pass, unsigned steps)
             rtos_delay_milliseconds(1);
         }
     }
+    GPIO_UP(PAPER_MOT_EN);
     PHOTO_ARRAY_LOGI("HEART_FEED_DONE pass=%u sent=%u nFAULT45=%d fault_pulses=%u\r\n",
                      pass, sent, bk_gpio_get_input(PAPER_MOT_nFA), fault_pulses);
     return true;
@@ -1065,8 +1068,11 @@ static void start_icon_print_motion(void)
     rtos_delay_milliseconds(50);
 
     bk_motor_set_microstep(0, MODE_HALF_STEP);
-    bk_motor_set_state(0, 1);
-
+    // Keep the translator awake across scans, with only the H-bridge disabled.
+    GPIO_UP(PAPER_MOT_EN);
+    GPIO_UP(PAPER_MOT_SLEEP);
+    rtos_delay_milliseconds(5);
+    GPIO_UP(PAPER_MOT_RES);
     rtos_delay_milliseconds(10);
 }
 
@@ -1149,7 +1155,7 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 cross_band=1 shift_rows=%u feed_half_steps=%u fault_confirm_us=%u\r\n",
+    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 cross_band=1 shift_rows=%u feed_half_steps=%u fault_confirm_us=%u u5_enabled=feed_only\r\n",
                      (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_INTERLACE_HALF_STEPS,
                      (unsigned)HEART_FEED_FAULT_CONFIRM_US);
 
