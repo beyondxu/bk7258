@@ -1117,14 +1117,28 @@ static unsigned heart_domain_delay_columns(unsigned domain)
     return (distance + HEART_X_PITCH_CENTI_UM / 2) / HEART_X_PITCH_CENTI_UM;
 }
 
+static unsigned heart_pixel_phase(unsigned x, unsigned paper_row)
+{
+    if (paper_row < HEART_INTERLACE_SHIFT_ROWS) {
+        return 0;
+    }
+
+    // Mix each paper row and eight-column group, retaining one pixel per scan
+    // in each adjacent pair. All colors use the same paper coordinates.
+    uint32_t tile = (x / 8) * UINT32_C(0x9E3779B1) ^ paper_row * UINT32_C(0x85EBCA77);
+    tile ^= tile >> 16;
+    tile *= UINT32_C(0x7FEB352D);
+    tile ^= tile >> 15;
+    return ((tile >> ((x / 2) % 4)) ^ x) & 1u;
+}
+
 static bool heart_interlace_pixel(const uint8_t *image, int x, unsigned paper_row,
                                   int src_y, unsigned phase)
 {
     if (x < 0 || x >= HEART_IMAGE_COLUMNS) {
         return false;
     }
-    if (paper_row >= HEART_INTERLACE_SHIFT_ROWS &&
-        (((unsigned)x / 2 + paper_row) & 1u) != phase) {
+    if (heart_pixel_phase((unsigned)x, paper_row) != phase) {
         return false;
     }
     return get_icon_pixel(image, x * SRC_IMG_WIDTH / HEART_IMAGE_COLUMNS, src_y);
@@ -1170,7 +1184,7 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 cross_band=1 shift_rows=%u feed_half_steps=%u fault_confirm_us=%u u5_enabled=feed_only u4_during_feed=off x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
+    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 cross_band=1 mask=balanced_pairs shift_rows=%u feed_half_steps=%u fault_confirm_us=%u u5_enabled=feed_only u4_during_feed=off x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
                      (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_INTERLACE_HALF_STEPS,
                      (unsigned)HEART_FEED_FAULT_CONFIRM_US,
                      heart_domain_delay_columns(0), heart_domain_delay_columns(1),
