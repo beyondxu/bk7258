@@ -1005,7 +1005,7 @@ static void carriage_return_50mm_home_icon(void) {
 // ============================================================================
 // 4. 【彩色爱心图案打印总入口】print_real_icon_demo
 // ============================================================================
-static bool heart_feed_paper(unsigned pass, unsigned steps)
+static bool run_profiled_paper_feed(unsigned pass, unsigned steps)
 {
     const unsigned ramp_steps = 250;
     const unsigned start_low_us = 1500;
@@ -1015,7 +1015,7 @@ static bool heart_feed_paper(unsigned pass, unsigned steps)
 
     GPIO_DOWN(PAPER_MOT_STEP);
     GPIO_DOWN(PAPER_MOT_DIR);
-    PHOTO_ARRAY_LOGI("HEART_FEED_BEGIN pass=%u steps=%u ms3_gpio=%u nFAULT45=%d\r\n",
+    PHOTO_ARRAY_LOGI("U5_FEED_BEGIN pass=%u steps=%u ms3_gpio=%u nFAULT45=%d\r\n",
                      pass, steps, (unsigned)PAPER_MOT_MS3, bk_gpio_get_input(PAPER_MOT_nFA));
     print_delay_us(20);
 
@@ -1026,7 +1026,7 @@ static bool heart_feed_paper(unsigned pass, unsigned steps)
             ++fault_pulses;
             if (bk_gpio_get_input(PAPER_MOT_nFA) == 0 || fault_pulses > 2) {
                 GPIO_UP(PAPER_MOT_EN);
-                PHOTO_ARRAY_LOGI("HEART_FEED_STOP pass=%u sent=%u requested=%u nFAULT45=%d fault_pulses=%u\r\n",
+                PHOTO_ARRAY_LOGI("U5_FEED_STOP pass=%u sent=%u requested=%u nFAULT45=%d fault_pulses=%u\r\n",
                                  pass, sent, steps, bk_gpio_get_input(PAPER_MOT_nFA), fault_pulses);
                 return false;
             }
@@ -1046,9 +1046,35 @@ static bool heart_feed_paper(unsigned pass, unsigned steps)
         GPIO_DOWN(PAPER_MOT_STEP);
         print_delay_us(low_us);
     }
-    PHOTO_ARRAY_LOGI("HEART_FEED_DONE pass=%u sent=%u nFAULT45=%d fault_pulses=%u\r\n",
+    PHOTO_ARRAY_LOGI("U5_FEED_DONE pass=%u sent=%u nFAULT45=%d fault_pulses=%u\r\n",
                      pass, sent, bk_gpio_get_input(PAPER_MOT_nFA), fault_pulses);
     return true;
+}
+
+void print_u5_feed_only_test(void)
+{
+    PHOTO_ARRAY_LOGI("U5_FEED_TEST begin dir=0 ms=111 short_steps=628 long_steps=3150 head=off\r\n");
+    dwt_delay_init();
+    tph_gpio_init();
+    bk_motor_gpio_config_init();
+
+    // Bring up the motor rail with both printhead power enables low.
+    bk_motor_boost_power(1);
+    GPIO_UP(PAPER_MOT_MS1);
+    GPIO_UP(PAPER_MOT_MS2);
+    GPIO_UP(PAPER_MOT_MS3);
+    bk_motor_set_state(0, 1);
+    rtos_delay_milliseconds(1500);
+
+    bool complete = run_profiled_paper_feed(1, 628);
+    if (complete) {
+        rtos_delay_milliseconds(1000);
+        complete = run_profiled_paper_feed(2, 3150);
+    }
+
+    bk_motor_set_state(0, 0);
+    bk_motor_boost_power(0);
+    PHOTO_ARRAY_LOGI("U5_FEED_TEST end status=%s\r\n", complete ? "complete" : "paper_feed_fault");
 }
 
 void print_real_icon_demo(void) {
@@ -1089,7 +1115,7 @@ void print_real_icon_demo(void) {
         PHOTO_ARRAY_LOGI("Printing Heart Pass %u/6...\r\n", row + 1);
         sweep_50mm_icon_line(row);
 
-        feed_ok = heart_feed_paper(row + 1, 3150);
+        feed_ok = run_profiled_paper_feed(row + 1, 3150);
         carriage_return_50mm_home_icon();
         if (!feed_ok) {
             break;
@@ -1097,7 +1123,7 @@ void print_real_icon_demo(void) {
     }
 
     if (feed_ok) {
-        feed_ok = heart_feed_paper(0, 5000);
+        feed_ok = run_profiled_paper_feed(0, 5000);
     }
 
     GPIO_UP(TPH_MOT_EN);   GPIO_DOWN(TPH_MOT_SLEEP);
