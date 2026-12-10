@@ -1152,7 +1152,8 @@ static bool heart_interlace_pixel(const uint8_t *image, int x, unsigned paper_ro
     if (x < 0 || x >= HEART_IMAGE_COLUMNS) {
         return false;
     }
-    if (heart_pixel_phase((unsigned)x, paper_row, image == g_icon_magenta) != phase) {
+    const bool four_phases = image == g_icon_magenta || image == g_icon_yellow;
+    if (heart_pixel_phase((unsigned)x, paper_row, four_phases) != phase) {
         return false;
     }
     return get_icon_pixel(image, x * SRC_IMG_WIDTH / HEART_IMAGE_COLUMNS, src_y);
@@ -1242,7 +1243,7 @@ static void print_heart_interlace_job(bool comparison)
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS);
     } else {
-        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=%u scans_per_band=%u magenta_phases=4 cy_phases=2 cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
+        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=%u scans_per_band=%u magenta_phases=4 yellow_phases=4 cyan_phases=2 cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_FEED_FAULT_CONFIRM_US,
                          heart_domain_delay_columns(0), heart_domain_delay_columns(1),
