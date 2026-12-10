@@ -1053,28 +1053,74 @@ static bool run_profiled_paper_feed(unsigned pass, unsigned steps)
 
 void print_u5_feed_only_test(void)
 {
-    PHOTO_ARRAY_LOGI("U5_FEED_TEST begin dir=0 ms=111 short_steps=628 long_steps=3150 head=off\r\n");
+    static const struct {
+        gpio_id_t pin;
+        bool expected;
+    } ready_pins[] = {
+        {PIN_VDD15V_EN, true}, {PAPER_MOT_EN, false}, {PAPER_MOT_SLEEP, true},
+        {PAPER_MOT_RES, true}, {PAPER_MOT_DIR, false}, {PAPER_MOT_STEP, false},
+        {PAPER_MOT_MS1, true}, {PAPER_MOT_MS2, false}, {PAPER_MOT_MS3, false},
+        {PIN_TPH_ENABLE, false}, {PIN_VL_ENABLE, false},
+    };
+    enum { PROBE_STEPS = 96, HOLD_MS = 8000 };
+
+    PHOTO_ARRAY_LOGI("U5_PIN_TEST begin mode=half_step dir=0 steps=%u head=off\r\n",
+                     (unsigned)PROBE_STEPS);
     dwt_delay_init();
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    // Bring up the motor rail with both printhead power enables low.
+    GPIO_DOWN(PAPER_MOT_STEP);
+    GPIO_DOWN(PAPER_MOT_DIR);
+    bk_motor_set_microstep(0, MODE_HALF_STEP);
     bk_motor_boost_power(1);
-    GPIO_UP(PAPER_MOT_MS1);
-    GPIO_UP(PAPER_MOT_MS2);
-    GPIO_UP(PAPER_MOT_MS3);
     bk_motor_set_state(0, 1);
-    rtos_delay_milliseconds(1500);
 
-    bool complete = run_profiled_paper_feed(1, 628);
-    if (complete) {
-        rtos_delay_milliseconds(1000);
-        complete = run_profiled_paper_feed(2, 3150);
+    bool ready = true;
+    for (unsigned i = 0; i < sizeof(ready_pins) / sizeof(ready_pins[0]); ++i) {
+        const gpio_id_t pin = ready_pins[i].pin;
+        const bool input_ok = bk_gpio_enable_input(pin) == BK_OK;
+        const bool output = bk_gpio_get_output(pin);
+        const bool input = input_ok && bk_gpio_get_input(pin);
+        PHOTO_ARRAY_LOGI("U5_PIN gpio=%u expected=%u output=%u input=%u input_ok=%u\r\n",
+                         (unsigned)pin, (unsigned)ready_pins[i].expected, (unsigned)output,
+                         (unsigned)input, (unsigned)input_ok);
+        ready &= input_ok && output == ready_pins[i].expected && input == ready_pins[i].expected;
+    }
+
+    unsigned sent = 0;
+    unsigned step_bad = 0;
+    const char *status = "gpio_mismatch";
+    if (ready) {
+        PHOTO_ARRAY_LOGI("U5_HOLD measure_VBB hold_ms=%u nFAULT45=%u\r\n",
+                         (unsigned)HOLD_MS, (unsigned)bk_gpio_get_input(PAPER_MOT_nFA));
+        rtos_delay_milliseconds(HOLD_MS);
+        status = "complete";
+        for (; sent < PROBE_STEPS; ++sent) {
+            if (!bk_gpio_get_input(PAPER_MOT_nFA)) {
+                status = "paper_feed_fault";
+                break;
+            }
+            GPIO_UP(PAPER_MOT_STEP);
+            print_delay_us(10);
+            const bool high = bk_gpio_get_input(PAPER_MOT_STEP);
+            GPIO_DOWN(PAPER_MOT_STEP);
+            print_delay_us(10);
+            const bool low = !bk_gpio_get_input(PAPER_MOT_STEP);
+            if (!high || !low) {
+                ++step_bad;
+            }
+            rtos_delay_milliseconds(12);
+        }
+        if (!bk_gpio_get_input(PAPER_MOT_nFA)) {
+            status = "paper_feed_fault";
+        }
     }
 
     bk_motor_set_state(0, 0);
     bk_motor_boost_power(0);
-    PHOTO_ARRAY_LOGI("U5_FEED_TEST end status=%s\r\n", complete ? "complete" : "paper_feed_fault");
+    PHOTO_ARRAY_LOGI("U5_PIN_TEST end status=%s sent=%u step_bad=%u\r\n",
+                     status, sent, step_bad);
 }
 
 void print_real_icon_demo(void) {
