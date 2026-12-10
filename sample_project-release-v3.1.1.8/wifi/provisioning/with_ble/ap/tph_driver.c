@@ -1095,6 +1095,48 @@ static void enable_icon_heater_after_feed(void)
     }
 }
 
+enum { HEART_INTERLACE_SHIFT_ROWS = 24, HEART_INTERLACE_HALF_STEPS = 47 };
+
+static bool heart_interlace_pixel(const uint8_t *image, int x, unsigned paper_row,
+                                  int src_y, unsigned phase)
+{
+    if (x < 0 || x >= 1180) {
+        return false;
+    }
+    if (paper_row >= HEART_INTERLACE_SHIFT_ROWS &&
+        (((unsigned)x / 2 + paper_row) & 1u) != phase) {
+        return false;
+    }
+    return get_icon_pixel(image, x * SRC_IMG_WIDTH / 1180, src_y);
+}
+
+static void render_interlaced_heart_column(uint32_t scan, uint32_t column, TphTestColumn_t *data)
+{
+    memset(data, 0, sizeof(*data));
+    const unsigned phase = scan % 2;
+    const unsigned band = scan / 2;
+    const unsigned shift = phase * HEART_INTERLACE_SHIFT_ROWS;
+
+    for (unsigned physical_row = 0; physical_row < 200 - shift; ++physical_row) {
+        const unsigned paper_row = physical_row + shift;
+        const unsigned src_y = (band * 200 + paper_row) * SRC_IMG_HEIGHT / 1200;
+        const unsigned slot = map_row_slot[physical_row];
+        const unsigned bit = 2 * ((slot % 4) * 25 + slot / 4) + map_row_pair_bit[physical_row];
+        const unsigned byte = bit / 8;
+        const uint8_t mask = 1u << (bit % 8);
+
+        if (heart_interlace_pixel(g_icon_cyan, (int)column, paper_row, src_y, phase)) {
+            data->c_data[byte] |= mask;
+        }
+        if (heart_interlace_pixel(g_icon_magenta, (int)column - 12, paper_row, src_y, phase)) {
+            data->m_data[byte] |= mask;
+        }
+        if (heart_interlace_pixel(g_icon_yellow, (int)column - 24, paper_row, src_y, phase)) {
+            data->y_data[byte] |= mask;
+        }
+    }
+}
+
 void print_real_icon_demo(void) {
     PHOTO_ARRAY_LOGI("==================================================\r\n");
     PHOTO_ARRAY_LOGI("     STARTING PRINTING REAL COLOR HEART ICON      \r\n");
@@ -1104,7 +1146,8 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_COMPARE heart=M+Y background=C50 border=CMY passes=6 feed=half_step high_us=10 low_us=3000 fault_confirm_us=%u vp_during_feed=off\r\n",
+    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 shift_rows=%u feed_half_steps=%u fault_confirm_us=%u\r\n",
+                     (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_INTERLACE_HALF_STEPS,
                      (unsigned)HEART_FEED_FAULT_CONFIRM_US);
 
     // 构建爱心图案
@@ -1116,20 +1159,23 @@ void print_real_icon_demo(void) {
     enum { U5_STEP_RATIO = 8, LEGACY_PASS_STEPS = 3150, LEGACY_EJECT_STEPS = 5000 };
     unsigned prior_half_steps = 0;
     bool feed_ok = true;
-    for (unsigned row = 0; row < 6; ++row) {
-        if (row != 0) {
+    unsigned remaining_band_steps = 0;
+    for (unsigned scan = 0; scan < 12; ++scan) {
+        const unsigned band = scan / 2;
+        const unsigned phase = scan % 2;
+        if (phase == 0) {
+            const unsigned half_steps = ((band + 1) * LEGACY_PASS_STEPS + U5_STEP_RATIO / 2) / U5_STEP_RATIO;
+            remaining_band_steps = half_steps - prior_half_steps - HEART_INTERLACE_HALF_STEPS;
+            prior_half_steps = half_steps;
+        }
+        if (scan != 0) {
             enable_icon_heater_after_feed();
         }
-        PHOTO_ARRAY_LOGI("Printing Heart Pass %u/6...\r\n", row + 1);
-        sweep_50mm_icon_line(row, generate_icon_from_memory);
-
+        PHOTO_ARRAY_LOGI("HEART_INTERLACE_SCAN band=%u subpass=%u\r\n", band + 1, phase + 1);
+        sweep_50mm_icon_line(scan, render_interlaced_heart_column);
         disable_icon_heater_for_feed();
-        PHOTO_ARRAY_LOGI("HEART_FEED_POWER pass=%u vp_en=%u\r\n", row + 1,
-                         (unsigned)bk_gpio_get_output(PIN_TPH_ENABLE));
 
-        const unsigned half_steps = ((row + 1) * LEGACY_PASS_STEPS + U5_STEP_RATIO / 2) / U5_STEP_RATIO;
-        feed_ok = heart_feed_paper(row + 1, half_steps - prior_half_steps);
-        prior_half_steps = half_steps;
+        feed_ok = heart_feed_paper(scan + 1, phase ? remaining_band_steps : HEART_INTERLACE_HALF_STEPS);
         carriage_return_50mm_home_icon();
         if (!feed_ok) {
             break;
