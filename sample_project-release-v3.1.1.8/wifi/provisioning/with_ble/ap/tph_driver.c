@@ -1117,9 +1117,12 @@ static void render_interlaced_heart_column(uint32_t scan, uint32_t column, TphTe
     const unsigned band = scan / 2;
     const unsigned shift = phase * HEART_INTERLACE_SHIFT_ROWS;
 
-    for (unsigned physical_row = 0; physical_row < 200 - shift; ++physical_row) {
-        const unsigned paper_row = physical_row + shift;
-        const unsigned src_y = (band * 200 + paper_row) * SRC_IMG_HEIGHT / 1200;
+    // The shifted scan also covers the leading rows of the next band.
+    const unsigned first_paper_row = band * 200 + shift;
+    for (unsigned physical_row = 0;
+         physical_row < 200 && first_paper_row + physical_row < 1200; ++physical_row) {
+        const unsigned paper_row = first_paper_row + physical_row;
+        const unsigned src_y = paper_row * SRC_IMG_HEIGHT / 1200;
         const unsigned slot = map_row_slot[physical_row];
         const unsigned bit = 2 * ((slot % 4) * 25 + slot / 4) + map_row_pair_bit[physical_row];
         const unsigned byte = bit / 8;
@@ -1146,7 +1149,7 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 shift_rows=%u feed_half_steps=%u fault_confirm_us=%u\r\n",
+    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 cross_band=1 shift_rows=%u feed_half_steps=%u fault_confirm_us=%u\r\n",
                      (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_INTERLACE_HALF_STEPS,
                      (unsigned)HEART_FEED_FAULT_CONFIRM_US);
 
