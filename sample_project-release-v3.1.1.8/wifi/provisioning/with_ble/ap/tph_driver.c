@@ -1005,6 +1005,52 @@ static void carriage_return_50mm_home_icon(void) {
 // ============================================================================
 // 4. 【彩色爱心图案打印总入口】print_real_icon_demo
 // ============================================================================
+static bool heart_feed_paper(unsigned pass, unsigned steps)
+{
+    const unsigned ramp_steps = 250;
+    const unsigned start_low_us = 1500;
+    const unsigned cruise_low_us = 550;
+    unsigned fault_pulses = 0;
+    unsigned sent = 0;
+
+    GPIO_DOWN(PAPER_MOT_STEP);
+    GPIO_DOWN(PAPER_MOT_DIR);
+    PHOTO_ARRAY_LOGI("HEART_FEED_BEGIN pass=%u steps=%u ms3_gpio=%u nFAULT45=%d\r\n",
+                     pass, steps, (unsigned)PAPER_MOT_MS3, bk_gpio_get_input(PAPER_MOT_nFA));
+    print_delay_us(20);
+
+    for (; ; ++sent) {
+        if (bk_gpio_get_input(PAPER_MOT_nFA) == 0) {
+            // Recheck with STEP low before treating a short glitch as a driver fault.
+            print_delay_us(80);
+            ++fault_pulses;
+            if (bk_gpio_get_input(PAPER_MOT_nFA) == 0 || fault_pulses > 2) {
+                GPIO_UP(PAPER_MOT_EN);
+                PHOTO_ARRAY_LOGI("HEART_FEED_STOP pass=%u sent=%u requested=%u nFAULT45=%d fault_pulses=%u\r\n",
+                                 pass, sent, steps, bk_gpio_get_input(PAPER_MOT_nFA), fault_pulses);
+                return false;
+            }
+        }
+        if (sent == steps) {
+            break;
+        }
+
+        const unsigned remaining = steps - 1 - sent;
+        const unsigned ramp_step = sent < remaining ? sent : remaining;
+        unsigned low_us = cruise_low_us;
+        if (ramp_step < ramp_steps) {
+            low_us += (start_low_us - cruise_low_us) * (ramp_steps - ramp_step) / ramp_steps;
+        }
+        GPIO_UP(PAPER_MOT_STEP);
+        print_delay_us(4);
+        GPIO_DOWN(PAPER_MOT_STEP);
+        print_delay_us(low_us);
+    }
+    PHOTO_ARRAY_LOGI("HEART_FEED_DONE pass=%u sent=%u nFAULT45=%d fault_pulses=%u\r\n",
+                     pass, sent, bk_gpio_get_input(PAPER_MOT_nFA), fault_pulses);
+    return true;
+}
+
 void print_real_icon_demo(void) {
     PHOTO_ARRAY_LOGI("==================================================\r\n");
     PHOTO_ARRAY_LOGI("     STARTING PRINTING REAL COLOR HEART ICON      \r\n");
@@ -1014,7 +1060,7 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_COMPARE heart=M+Y background=C50 border=CMY passes=6\r\n");
+    PHOTO_ARRAY_LOGI("HEART_COMPARE heart=M+Y background=C50 border=CMY passes=6 feed=ramped\r\n");
 
     // 构建爱心图案
     build_real_icon_image();
@@ -1038,25 +1084,28 @@ void print_real_icon_demo(void) {
 
     rtos_delay_milliseconds(10);
 
-    // 扫掠 6 行，拼接 50mm 高度
-    for (uint32_t row = 0; row < 6; row++) {
-        PHOTO_ARRAY_LOGI("Printing Heart Pass %d/6...\r\n", row + 1);
-
+    bool feed_ok = true;
+    for (unsigned row = 0; row < 6; ++row) {
+        PHOTO_ARRAY_LOGI("Printing Heart Pass %u/6...\r\n", row + 1);
         sweep_50mm_icon_line(row);
 
-        paper_advance_one_line(3150); 
-
+        feed_ok = heart_feed_paper(row + 1, 3150);
         carriage_return_50mm_home_icon();
+        if (!feed_ok) {
+            break;
+        }
     }
 
-    paper_advance_one_line(5000); 
+    if (feed_ok) {
+        feed_ok = heart_feed_paper(0, 5000);
+    }
 
     GPIO_UP(TPH_MOT_EN);   GPIO_DOWN(TPH_MOT_SLEEP);
     GPIO_UP(PAPER_MOT_EN); GPIO_DOWN(PAPER_MOT_SLEEP);
     tph_power_off();
 
     PHOTO_ARRAY_LOGI("==================================================\r\n");
-    PHOTO_ARRAY_LOGI("     HEART ICON PRINT COMPLETED PERFECTLY!        \r\n");
+    PHOTO_ARRAY_LOGI("HEART_PRINT_END status=%s\r\n", feed_ok ? "complete" : "paper_feed_fault");
     PHOTO_ARRAY_LOGI("==================================================\r\n");
 }
 
