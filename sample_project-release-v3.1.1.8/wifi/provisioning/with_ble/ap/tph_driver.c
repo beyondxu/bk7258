@@ -1021,10 +1021,10 @@ static bool heart_feed_paper(unsigned pass, unsigned steps)
             // Recheck with STEP low before treating a short glitch as a driver fault.
             print_delay_us(80);
             ++fault_pulses;
-            if (bk_gpio_get_input(PAPER_MOT_nFA) == 0 || fault_pulses > 2) {
+            if (!bk_gpio_get_input(PAPER_MOT_nFA)) {
                 GPIO_UP(PAPER_MOT_EN);
-                PHOTO_ARRAY_LOGI("HEART_FEED_STOP pass=%u sent=%u requested=%u nFAULT45=%d fault_pulses=%u\r\n",
-                                 pass, sent, steps, bk_gpio_get_input(PAPER_MOT_nFA), fault_pulses);
+                PHOTO_ARRAY_LOGI("HEART_FEED_STOP pass=%u sent=%u requested=%u reason=nfault_held_low nFAULT45=0 fault_pulses=%u\r\n",
+                                 pass, sent, steps, fault_pulses);
                 return false;
             }
         }
@@ -1055,7 +1055,7 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_COMPARE heart=M+Y background=C50 border=CMY passes=6 feed=half_step high_us=10 low_us=3000\r\n");
+    PHOTO_ARRAY_LOGI("HEART_COMPARE heart=M+Y background=C50 border=CMY passes=6 feed=half_step high_us=10 low_us=3000 fault_confirm_us=80\r\n");
 
     // 构建爱心图案
     build_real_icon_image();
