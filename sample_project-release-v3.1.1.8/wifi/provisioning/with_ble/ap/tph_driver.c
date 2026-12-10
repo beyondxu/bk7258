@@ -1007,9 +1007,6 @@ static void carriage_return_50mm_home_icon(void) {
 // ============================================================================
 static bool heart_feed_paper(unsigned pass, unsigned steps)
 {
-    const unsigned ramp_steps = 250;
-    const unsigned start_low_us = 1500;
-    const unsigned cruise_low_us = 550;
     unsigned fault_pulses = 0;
     unsigned sent = 0;
 
@@ -1035,16 +1032,14 @@ static bool heart_feed_paper(unsigned pass, unsigned steps)
             break;
         }
 
-        const unsigned remaining = steps - 1 - sent;
-        const unsigned ramp_step = sent < remaining ? sent : remaining;
-        unsigned low_us = cruise_low_us;
-        if (ramp_step < ramp_steps) {
-            low_us += (start_low_us - cruise_low_us) * (ramp_steps - ramp_step) / ramp_steps;
-        }
+        // Match the working standalone U5 half-step pulse profile.
         GPIO_UP(PAPER_MOT_STEP);
-        print_delay_us(4);
+        print_delay_us(10);
         GPIO_DOWN(PAPER_MOT_STEP);
-        print_delay_us(low_us);
+        print_delay_us(3000);
+        if ((sent + 1) % 32 == 0) {
+            rtos_delay_milliseconds(1);
+        }
     }
     PHOTO_ARRAY_LOGI("HEART_FEED_DONE pass=%u sent=%u nFAULT45=%d fault_pulses=%u\r\n",
                      pass, sent, bk_gpio_get_input(PAPER_MOT_nFA), fault_pulses);
@@ -1060,7 +1055,7 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_COMPARE heart=M+Y background=C50 border=CMY passes=6 feed=ramped\r\n");
+    PHOTO_ARRAY_LOGI("HEART_COMPARE heart=M+Y background=C50 border=CMY passes=6 feed=half_step high_us=10 low_us=3000\r\n");
 
     // 构建爱心图案
     build_real_icon_image();
@@ -1076,20 +1071,22 @@ void print_real_icon_demo(void) {
 
     rtos_delay_milliseconds(50); 
 
-    GPIO_UP(PAPER_MOT_MS1); GPIO_UP(PAPER_MOT_MS2); GPIO_UP(PAPER_MOT_MS3);
-    GPIO_UP(PAPER_MOT_SLEEP);
-    print_delay_us(100);
-    GPIO_UP(PAPER_MOT_RES);
-    GPIO_DOWN(PAPER_MOT_EN); 
+    bk_motor_set_microstep(0, MODE_HALF_STEP);
+    bk_motor_set_state(0, 1);
 
     rtos_delay_milliseconds(10);
 
+    // One half step advances as far as eight 1/16 microsteps.
+    enum { U5_STEP_RATIO = 8, LEGACY_PASS_STEPS = 3150, LEGACY_EJECT_STEPS = 5000 };
+    unsigned prior_half_steps = 0;
     bool feed_ok = true;
     for (unsigned row = 0; row < 6; ++row) {
         PHOTO_ARRAY_LOGI("Printing Heart Pass %u/6...\r\n", row + 1);
         sweep_50mm_icon_line(row);
 
-        feed_ok = heart_feed_paper(row + 1, 3150);
+        const unsigned half_steps = ((row + 1) * LEGACY_PASS_STEPS + U5_STEP_RATIO / 2) / U5_STEP_RATIO;
+        feed_ok = heart_feed_paper(row + 1, half_steps - prior_half_steps);
+        prior_half_steps = half_steps;
         carriage_return_50mm_home_icon();
         if (!feed_ok) {
             break;
@@ -1097,7 +1094,7 @@ void print_real_icon_demo(void) {
     }
 
     if (feed_ok) {
-        feed_ok = heart_feed_paper(0, 5000);
+        feed_ok = heart_feed_paper(0, LEGACY_EJECT_STEPS / U5_STEP_RATIO);
     }
 
     GPIO_UP(TPH_MOT_EN);   GPIO_DOWN(TPH_MOT_SLEEP);
