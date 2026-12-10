@@ -1128,13 +1128,13 @@ static uint32_t heart_pixel_group_hash(unsigned group, unsigned paper_row)
     return tile ^ (tile >> 15);
 }
 
-static unsigned heart_pixel_phase(unsigned x, unsigned paper_row, bool magenta)
+static unsigned heart_pixel_phase(unsigned x, unsigned paper_row, bool four_phases)
 {
     const unsigned overlap_phases = 1 + paper_row / HEART_INTERLACE_SHIFT_ROWS;
     if (overlap_phases == 1) {
         return 0;
     }
-    if (magenta && overlap_phases > 2) {
+    if (four_phases && overlap_phases > 2) {
         const unsigned available = overlap_phases < HEART_INTERLACE_PHASES ?
                                    overlap_phases : HEART_INTERLACE_PHASES;
         // Give each available nozzle one position per adjacent column group.
@@ -1158,7 +1158,28 @@ static bool heart_interlace_pixel(const uint8_t *image, int x, unsigned paper_ro
     return get_icon_pixel(image, x * SRC_IMG_WIDTH / HEART_IMAGE_COLUMNS, src_y);
 }
 
-static void render_interlaced_heart_column(uint32_t scan, uint32_t column, TphTestColumn_t *data)
+static bool my_interlace_ab_pixel(const uint8_t *image, int x, unsigned paper_row,
+                                  int src_y, unsigned phase)
+{
+    enum { FIRST_X = 60, PANEL_PITCH = 280, PANEL_WIDTH = 220 };
+    (void)src_y;
+    if (x < FIRST_X || paper_row < 160 || paper_row >= 1160) {
+        return false;
+    }
+    const unsigned offset = (unsigned)(x - FIRST_X);
+    const unsigned panel = offset / PANEL_PITCH;
+    if (panel >= 4 || offset % PANEL_PITCH >= PANEL_WIDTH) {
+        return false;
+    }
+    const uint8_t *panel_image = panel < 2 ? g_icon_magenta : g_icon_yellow;
+    return image == panel_image &&
+           heart_pixel_phase((unsigned)x, paper_row, panel % 2 != 0) == phase;
+}
+
+typedef bool (*HeartInterlacePixel)(const uint8_t *, int, unsigned, int, unsigned);
+
+static void render_heart_interlace_column(uint32_t scan, uint32_t column, TphTestColumn_t *data,
+                                          HeartInterlacePixel pixel)
 {
     memset(data, 0, sizeof(*data));
     const unsigned phase = scan % HEART_INTERLACE_PHASES;
@@ -1177,16 +1198,26 @@ static void render_interlaced_heart_column(uint32_t scan, uint32_t column, TphTe
         const unsigned byte = bit / 8;
         const uint8_t mask = 1u << (bit % 8);
 
-        if (heart_interlace_pixel(g_icon_cyan, (int)column - (int)heart_domain_delay_columns(pair), paper_row, src_y, phase)) {
+        if (pixel(g_icon_cyan, (int)column - (int)heart_domain_delay_columns(pair), paper_row, src_y, phase)) {
             data->c_data[byte] |= mask;
         }
-        if (heart_interlace_pixel(g_icon_magenta, (int)column - (int)heart_domain_delay_columns(2 + pair), paper_row, src_y, phase)) {
+        if (pixel(g_icon_magenta, (int)column - (int)heart_domain_delay_columns(2 + pair), paper_row, src_y, phase)) {
             data->m_data[byte] |= mask;
         }
-        if (heart_interlace_pixel(g_icon_yellow, (int)column - (int)heart_domain_delay_columns(4 + pair), paper_row, src_y, phase)) {
+        if (pixel(g_icon_yellow, (int)column - (int)heart_domain_delay_columns(4 + pair), paper_row, src_y, phase)) {
             data->y_data[byte] |= mask;
         }
     }
+}
+
+static void render_interlaced_heart_column(uint32_t scan, uint32_t column, TphTestColumn_t *data)
+{
+    render_heart_interlace_column(scan, column, data, heart_interlace_pixel);
+}
+
+static void render_my_interlace_ab_column(uint32_t scan, uint32_t column, TphTestColumn_t *data)
+{
+    render_heart_interlace_column(scan, column, data, my_interlace_ab_pixel);
 }
 
 static unsigned heart_feed_position(unsigned paper_row)
@@ -1195,24 +1226,32 @@ static unsigned heart_feed_position(unsigned paper_row)
     return (paper_row * HEART_LEGACY_FEED_STEPS + denominator / 2) / denominator;
 }
 
-void print_real_icon_demo(void) {
+static void print_heart_interlace_job(bool comparison)
+{
     PHOTO_ARRAY_LOGI("==================================================\r\n");
-    PHOTO_ARRAY_LOGI("     STARTING PRINTING REAL COLOR HEART ICON      \r\n");
+    PHOTO_ARRAY_LOGI("%s\r\n", comparison ? "STARTING M/Y INTERLACE A/B" :
+                                             "STARTING PRINTING REAL COLOR HEART ICON");
     PHOTO_ARRAY_LOGI("==================================================\r\n");
 
     dwt_delay_init();
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=%u scans_per_band=%u magenta_phases=4 cy_phases=2 cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
-                     (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
-                     (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_FEED_FAULT_CONFIRM_US,
-                     heart_domain_delay_columns(0), heart_domain_delay_columns(1),
-                     heart_domain_delay_columns(2), heart_domain_delay_columns(3),
-                     heart_domain_delay_columns(4), heart_domain_delay_columns(5));
+    if (comparison) {
+        PHOTO_ARRAY_LOGI("MY_INTERLACE_AB order=M2,M4,Y2,Y4 rows=160..1159 bands=%u scans_per_band=%u shift_rows=%u x_direction=reverse\r\n",
+                         (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
+                         (unsigned)HEART_INTERLACE_SHIFT_ROWS);
+    } else {
+        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=%u scans_per_band=%u magenta_phases=4 cy_phases=2 cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
+                         (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
+                         (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_FEED_FAULT_CONFIRM_US,
+                         heart_domain_delay_columns(0), heart_domain_delay_columns(1),
+                         heart_domain_delay_columns(2), heart_domain_delay_columns(3),
+                         heart_domain_delay_columns(4), heart_domain_delay_columns(5));
 
-    // 构建爱心图案
-    build_real_icon_image();
+        // 构建爱心图案
+        build_real_icon_image();
+    }
 
     start_icon_print_motion();
 
@@ -1229,7 +1268,8 @@ void print_real_icon_demo(void) {
             enable_icon_heater_after_feed();
         }
         PHOTO_ARRAY_LOGI("HEART_INTERLACE_SCAN band=%u subpass=%u\r\n", band + 1, phase + 1);
-        sweep_50mm_icon_line(scan, HEART_SCAN_COLUMNS, render_interlaced_heart_column);
+        sweep_50mm_icon_line(scan, HEART_SCAN_COLUMNS,
+                             comparison ? render_my_interlace_ab_column : render_interlaced_heart_column);
         disable_icon_heater_for_feed();
 
         // Disable only the carriage output bridge, preserving its translator phase.
@@ -1254,8 +1294,19 @@ void print_real_icon_demo(void) {
     tph_power_off();
 
     PHOTO_ARRAY_LOGI("==================================================\r\n");
-    PHOTO_ARRAY_LOGI("HEART_PRINT_END status=%s\r\n", feed_ok ? "complete" : "paper_feed_fault");
+    PHOTO_ARRAY_LOGI("%s status=%s\r\n", comparison ? "MY_INTERLACE_AB_END" : "HEART_PRINT_END",
+                     feed_ok ? "complete" : "paper_feed_fault");
     PHOTO_ARRAY_LOGI("==================================================\r\n");
+}
+
+void print_real_icon_demo(void)
+{
+    print_heart_interlace_job(false);
+}
+
+void print_my_interlace_ab_demo(void)
+{
+    print_heart_interlace_job(true);
 }
 
 
