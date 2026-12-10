@@ -1055,7 +1055,7 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_COMPARE heart=M+Y background=C50 border=CMY passes=6 feed=half_step high_us=10 low_us=3000 fault_confirm_us=80\r\n");
+    PHOTO_ARRAY_LOGI("HEART_COMPARE heart=M+Y background=C50 border=CMY passes=6 feed=half_step high_us=10 low_us=3000 fault_confirm_us=80 vp_during_feed=off\r\n");
 
     // 构建爱心图案
     build_real_icon_image();
@@ -1081,8 +1081,30 @@ void print_real_icon_demo(void) {
     unsigned prior_half_steps = 0;
     bool feed_ok = true;
     for (unsigned row = 0; row < 6; ++row) {
+        if (row != 0) {
+            GPIO_UP(PIN_TPH_ENABLE);
+            rtos_delay_milliseconds(10);
+            for (unsigned section = 0; section < 4; ++section) {
+                GPIO_UP(s_pins[section]);
+            }
+        }
         PHOTO_ARRAY_LOGI("Printing Heart Pass %u/6...\r\n", row + 1);
         sweep_50mm_icon_line(row);
+
+        // Put the head signals in their power-down state. U5 shares the boost
+        // supply, so leave the boost and the head logic supply enabled.
+        GPIO_DOWN(PIN_TPH_CE);
+        for (unsigned bit = 0; bit < 7; ++bit) {
+            GPIO_DOWN(a_pins[bit]);
+        }
+        for (unsigned section = 0; section < 4; ++section) {
+            GPIO_DOWN(s_pins[section]);
+        }
+        print_delay_us(1);
+        GPIO_DOWN(PIN_TPH_ENABLE);
+        rtos_delay_milliseconds(10);
+        PHOTO_ARRAY_LOGI("HEART_FEED_POWER pass=%u vp_en=%u\r\n", row + 1,
+                         (unsigned)bk_gpio_get_output(PIN_TPH_ENABLE));
 
         const unsigned half_steps = ((row + 1) * LEGACY_PASS_STEPS + U5_STEP_RATIO / 2) / U5_STEP_RATIO;
         feed_ok = heart_feed_paper(row + 1, half_steps - prior_half_steps);
