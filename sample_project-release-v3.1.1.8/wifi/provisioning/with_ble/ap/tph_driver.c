@@ -1155,7 +1155,7 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 cross_band=1 shift_rows=%u feed_half_steps=%u fault_confirm_us=%u u5_enabled=feed_only\r\n",
+    PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=6 scans_per_band=2 cross_band=1 shift_rows=%u feed_half_steps=%u fault_confirm_us=%u u5_enabled=feed_only u4_during_feed=off\r\n",
                      (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_INTERLACE_HALF_STEPS,
                      (unsigned)HEART_FEED_FAULT_CONFIRM_US);
 
@@ -1184,18 +1184,23 @@ void print_real_icon_demo(void) {
         sweep_50mm_icon_line(scan, render_interlaced_heart_column);
         disable_icon_heater_for_feed();
 
+        // Disable only the carriage output bridge, preserving its translator phase.
+        GPIO_UP(TPH_MOT_EN);
         feed_ok = heart_feed_paper(scan + 1, phase ? remaining_band_steps : HEART_INTERLACE_HALF_STEPS);
+        GPIO_DOWN(TPH_MOT_EN);
+        rtos_delay_milliseconds(10);
         carriage_return_50mm_home_icon();
         if (!feed_ok) {
             break;
         }
     }
 
+    GPIO_UP(TPH_MOT_EN);
     if (feed_ok) {
         feed_ok = heart_feed_paper(0, LEGACY_EJECT_STEPS / U5_STEP_RATIO);
     }
 
-    GPIO_UP(TPH_MOT_EN);   GPIO_DOWN(TPH_MOT_SLEEP);
+    GPIO_DOWN(TPH_MOT_SLEEP);
     GPIO_UP(PAPER_MOT_EN); GPIO_DOWN(PAPER_MOT_SLEEP);
     tph_power_off();
 
