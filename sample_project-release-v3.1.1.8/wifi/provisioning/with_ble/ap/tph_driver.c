@@ -1005,6 +1005,8 @@ static void carriage_return_50mm_home_icon(void) {
 // ============================================================================
 // 4. 【彩色爱心图案打印总入口】print_real_icon_demo
 // ============================================================================
+enum { HEART_FEED_FAULT_CONFIRM_US = 500 };
+
 static bool heart_feed_paper(unsigned pass, unsigned steps)
 {
     unsigned fault_pulses = 0;
@@ -1019,7 +1021,7 @@ static bool heart_feed_paper(unsigned pass, unsigned steps)
     for (; ; ++sent) {
         if (bk_gpio_get_input(PAPER_MOT_nFA) == 0) {
             // Recheck with STEP low before treating a short glitch as a driver fault.
-            print_delay_us(80);
+            print_delay_us(HEART_FEED_FAULT_CONFIRM_US);
             ++fault_pulses;
             if (!bk_gpio_get_input(PAPER_MOT_nFA)) {
                 GPIO_UP(PAPER_MOT_EN);
@@ -1055,7 +1057,8 @@ void print_real_icon_demo(void) {
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    PHOTO_ARRAY_LOGI("HEART_COMPARE heart=M+Y background=C50 border=CMY passes=6 feed=half_step high_us=10 low_us=3000 fault_confirm_us=80 vp_during_feed=off\r\n");
+    PHOTO_ARRAY_LOGI("HEART_COMPARE heart=M+Y background=C50 border=CMY passes=6 feed=half_step high_us=10 low_us=3000 fault_confirm_us=%u vp_during_feed=off\r\n",
+                     (unsigned)HEART_FEED_FAULT_CONFIRM_US);
 
     // 构建爱心图案
     build_real_icon_image();
