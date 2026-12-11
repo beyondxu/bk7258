@@ -956,10 +956,19 @@ enum {
     CYAN_RATE_SLOW_STEP_LOW_US = 650,
 };
 
-static __IRAM_SEC void tph_fire_column_from_address(const TphTestColumn_t *col_data, uint8_t first_addr);
+typedef enum {
+    TPH_ADDRESS_REF,
+    TPH_ADDRESS_SETUP,
+    TPH_ADDRESS_CE_AFTER_SETUP,
+} TphAddressTiming;
+
+enum { TPH_TEST_ADDRESS_SETUP_US = 2 };
+
+static __IRAM_SEC void tph_fire_column_with_address_timing(const TphTestColumn_t *col_data,
+                                                         TphAddressTiming timing);
 
 static void sweep_50mm_icon_line(
-    uint32_t row_idx, unsigned columns, unsigned step_low_us, uint8_t first_addr,
+    uint32_t row_idx, unsigned columns, unsigned step_low_us, TphAddressTiming timing,
     void (*render)(uint32_t, uint32_t, TphTestColumn_t *))
 {
     TphTestColumn_t col_data;
@@ -977,7 +986,7 @@ static void sweep_50mm_icon_line(
 
     for (uint32_t col = 0; col < columns; col++) {
         render(row_idx, col, &col_data);
-        tph_fire_column_from_address(&col_data, first_addr);
+        tph_fire_column_with_address_timing(&col_data, timing);
 
         for (int m = 0; m < 6; m++) {
             GPIO_UP(TPH_MOT_STEP);
@@ -1203,14 +1212,16 @@ static bool cyan_repeat_pixel(const uint8_t *image, int x, unsigned paper_row,
     return (row >= 12 && row < 18) || (row >= 34 && row < 40);
 }
 
-static const uint8_t cyan_address_starts[] = {0, 8, 16, 0};
-
-enum {
-    CYAN_ADDRESS_START_PANELS = sizeof(cyan_address_starts) / sizeof(cyan_address_starts[0]),
-    CYAN_ADDRESS_START_FEED_ROWS = 224,
+static const TphAddressTiming cyan_ce_address_profiles[] = {
+    TPH_ADDRESS_REF, TPH_ADDRESS_SETUP, TPH_ADDRESS_CE_AFTER_SETUP, TPH_ADDRESS_REF,
 };
 
-static bool cyan_address_start_pixel(const uint8_t *image, int x, unsigned paper_row,
+enum {
+    CYAN_CE_ADDRESS_AB_PANELS = sizeof(cyan_ce_address_profiles) / sizeof(cyan_ce_address_profiles[0]),
+    CYAN_CE_ADDRESS_AB_FEED_ROWS = 224,
+};
+
+static bool cyan_ce_address_ab_pixel(const uint8_t *image, int x, unsigned paper_row,
                                   int src_y, unsigned phase)
 {
     enum { FIRST_X = 40, LANE_PITCH = 140, LINE_WIDTH = 110 };
@@ -1274,9 +1285,9 @@ static void render_cyan_repeat_column(uint32_t scan, uint32_t column, TphTestCol
     render_heart_interlace_column(scan, column, data, cyan_repeat_pixel);
 }
 
-static void render_cyan_address_start_column(uint32_t scan, uint32_t column, TphTestColumn_t *data)
+static void render_cyan_ce_address_ab_column(uint32_t scan, uint32_t column, TphTestColumn_t *data)
 {
-    render_heart_interlace_column(scan, column, data, cyan_address_start_pixel);
+    render_heart_interlace_column(scan, column, data, cyan_ce_address_ab_pixel);
 }
 
 static unsigned heart_feed_position(unsigned paper_row)
@@ -1289,7 +1300,7 @@ typedef enum {
     ICON_JOB_HEART,
     ICON_JOB_MY_INTERLACE_AB,
     ICON_JOB_CYAN_RATE_AB,
-    ICON_JOB_CYAN_ADDRESS_START,
+    ICON_JOB_CYAN_CE_ADDRESS_AB,
 } IconPrintJob;
 
 static void print_heart_interlace_job(IconPrintJob job)
@@ -1298,19 +1309,19 @@ static void print_heart_interlace_job(IconPrintJob job)
         [ICON_JOB_HEART] = "STARTING PRINTING REAL COLOR HEART ICON",
         [ICON_JOB_MY_INTERLACE_AB] = "STARTING M/Y INTERLACE A/B",
         [ICON_JOB_CYAN_RATE_AB] = "STARTING CYAN FIRING RATE A/B",
-        [ICON_JOB_CYAN_ADDRESS_START] = "STARTING CYAN ADDRESS START COMPARISON",
+        [ICON_JOB_CYAN_CE_ADDRESS_AB] = "STARTING CYAN CE ADDRESS SETUP COMPARISON",
     };
     static const char *const end_markers[] = {
         [ICON_JOB_HEART] = "HEART_PRINT_END",
         [ICON_JOB_MY_INTERLACE_AB] = "MY_INTERLACE_AB_END",
         [ICON_JOB_CYAN_RATE_AB] = "CYAN_RATE_AB_END",
-        [ICON_JOB_CYAN_ADDRESS_START] = "CYAN_ADDRESS_START_END",
+        [ICON_JOB_CYAN_CE_ADDRESS_AB] = "CYAN_CE_ADDRESS_AB_END",
     };
     static void (*const renderers[])(uint32_t, uint32_t, TphTestColumn_t *) = {
         [ICON_JOB_HEART] = render_interlaced_heart_column,
         [ICON_JOB_MY_INTERLACE_AB] = render_my_interlace_ab_column,
         [ICON_JOB_CYAN_RATE_AB] = render_cyan_repeat_column,
-        [ICON_JOB_CYAN_ADDRESS_START] = render_cyan_address_start_column,
+        [ICON_JOB_CYAN_CE_ADDRESS_AB] = render_cyan_ce_address_ab_column,
     };
     PHOTO_ARRAY_LOGI("==================================================\r\n");
     PHOTO_ARRAY_LOGI("%s\r\n", titles[job]);
@@ -1320,12 +1331,10 @@ static void print_heart_interlace_job(IconPrintJob job)
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    const bool nozzle_map = job == ICON_JOB_CYAN_ADDRESS_START;
+    const bool nozzle_map = job == ICON_JOB_CYAN_CE_ADDRESS_AB;
     if (nozzle_map) {
-        PHOTO_ARRAY_LOGI("CYAN_ADDRESS_START first_addr_index=%u,%u,%u,%u nozzles=200 lanes=8 lane=section_pair feed_rows=%u x_direction=reverse\r\n",
-                         (unsigned)cyan_address_starts[0], (unsigned)cyan_address_starts[1],
-                         (unsigned)cyan_address_starts[2], (unsigned)cyan_address_starts[3],
-                         (unsigned)CYAN_ADDRESS_START_FEED_ROWS);
+        PHOTO_ARRAY_LOGI("CYAN_CE_ADDRESS_AB order=REF,A_SETUP,CE_AFTER_A,REF a_setup_us=%u nozzles=200 feed_rows=%u\r\n",
+                         (unsigned)TPH_TEST_ADDRESS_SETUP_US, (unsigned)CYAN_CE_ADDRESS_AB_FEED_ROWS);
     } else if (job == ICON_JOB_CYAN_RATE_AB) {
         PHOTO_ARRAY_LOGI("CYAN_RATE_AB order=A,B,A,B,A,B nozzle_rows=12..17,34..39 scans_per_band=%u a_step_low_us=%u b_step_low_us=%u x_direction=reverse\r\n",
                          (unsigned)HEART_INTERLACE_PHASES, (unsigned)ICON_SCAN_STEP_LOW_US,
@@ -1351,12 +1360,12 @@ static void print_heart_interlace_job(IconPrintJob job)
     bool feed_ok = true;
     unsigned prior_half_steps = 0;
     const unsigned scan_stride = nozzle_map ? HEART_INTERLACE_PHASES : 1;
-    const unsigned bands = nozzle_map ? CYAN_ADDRESS_START_PANELS : HEART_INTERLACE_BANDS;
+    const unsigned bands = nozzle_map ? CYAN_CE_ADDRESS_AB_PANELS : HEART_INTERLACE_BANDS;
     for (unsigned scan = 0; scan < bands * HEART_INTERLACE_PHASES; scan += scan_stride) {
         const unsigned band = scan / HEART_INTERLACE_PHASES;
         const unsigned phase = scan % HEART_INTERLACE_PHASES;
         const unsigned next_scan = scan + scan_stride;
-        const unsigned band_pitch = nozzle_map ? CYAN_ADDRESS_START_FEED_ROWS : 200;
+        const unsigned band_pitch = nozzle_map ? CYAN_CE_ADDRESS_AB_FEED_ROWS : 200;
         const unsigned next_row = (next_scan / HEART_INTERLACE_PHASES) * band_pitch +
                                   (next_scan % HEART_INTERLACE_PHASES) * HEART_INTERLACE_SHIFT_ROWS;
         const unsigned next_half_steps = heart_feed_position(next_row);
@@ -1370,8 +1379,8 @@ static void print_heart_interlace_job(IconPrintJob job)
                              band + 1, slow ? 'B' : 'A', scan + 1, step_low_us);
         }
         PHOTO_ARRAY_LOGI("HEART_INTERLACE_SCAN band=%u subpass=%u\r\n", band + 1, phase + 1);
-        const uint8_t first_addr = nozzle_map ? cyan_address_starts[band] : 0;
-        sweep_50mm_icon_line(scan, HEART_SCAN_COLUMNS, step_low_us, first_addr, renderers[job]);
+        const TphAddressTiming timing = nozzle_map ? cyan_ce_address_profiles[band] : TPH_ADDRESS_REF;
+        sweep_50mm_icon_line(scan, HEART_SCAN_COLUMNS, step_low_us, timing, renderers[job]);
         disable_icon_heater_for_feed();
 
         // Disable only the carriage output bridge, preserving its translator phase.
@@ -1416,9 +1425,9 @@ void print_cyan_rate_ab_demo(void)
     print_heart_interlace_job(ICON_JOB_CYAN_RATE_AB);
 }
 
-void print_cyan_address_start_demo(void)
+void print_cyan_ce_address_ab_demo(void)
 {
-    print_heart_interlace_job(ICON_JOB_CYAN_ADDRESS_START);
+    print_heart_interlace_job(ICON_JOB_CYAN_CE_ADDRESS_AB);
 }
 
 
@@ -1468,13 +1477,13 @@ void print_red_banding_test(void)
     bk_motor_gpio_config_init();
     start_icon_print_motion();
 
-    sweep_50mm_icon_line(0, 1222, ICON_SCAN_STEP_LOW_US, 0, render_red_banding_column);
+    sweep_50mm_icon_line(0, 1222, ICON_SCAN_STEP_LOW_US, TPH_ADDRESS_REF, render_red_banding_column);
     disable_icon_heater_for_feed();
     bool feed_ok = heart_feed_paper(1, RED_BANDING_FEED_HALF_STEPS);
     carriage_return_50mm_home_icon(1222);
     if (feed_ok) {
         enable_icon_heater_after_feed();
-        sweep_50mm_icon_line(1, 1222, ICON_SCAN_STEP_LOW_US, 0, render_red_banding_column);
+        sweep_50mm_icon_line(1, 1222, ICON_SCAN_STEP_LOW_US, TPH_ADDRESS_REF, render_red_banding_column);
         disable_icon_heater_for_feed();
         carriage_return_50mm_home_icon(1222);
         feed_ok = heart_feed_paper(0, 625);
@@ -1654,19 +1663,32 @@ void test_step1_pure_magenta_heart(void) {
 // ============================================================================
 // ★ 100% 原厂逐点打火算法 (锁存顺序完全保持原样) ★
 // ============================================================================
-static __IRAM_SEC void tph_fire_column_from_address(const TphTestColumn_t *col_data, uint8_t first_addr)
+static __IRAM_SEC void tph_fire_column_with_address_timing(const TphTestColumn_t *col_data,
+                                                         TphAddressTiming timing)
 {
-    GPIO_UP(PIN_TPH_CE);
+    const bool ce_after_setup = timing == TPH_ADDRESS_CE_AFTER_SETUP;
+    const bool add_setup = timing != TPH_ADDRESS_REF;
+    if (!ce_after_setup) {
+        GPIO_UP(PIN_TPH_CE);
+    }
 
-    uint8_t addr = first_addr;
-    for (uint8_t remaining = 25; remaining != 0; --remaining) {
-		GPIO_UP(PIN_TPH_CE);
+    for (uint8_t addr = 0; addr < 25; ++addr) {
+        if (!ce_after_setup) {
+            GPIO_UP(PIN_TPH_CE);
+        }
 
         // A. 建立地址 A1-A7
         uint8_t addr_val = TPH_ADDR_TABLE[addr];
         for (int a = 0; a < 7; a++) {
             if ((addr_val >> a) & 0x01) GPIO_UP(a_pins[a]);
             else GPIO_DOWN(a_pins[a]);
+        }
+
+        if (add_setup) {
+            print_delay_us(TPH_TEST_ADDRESS_SETUP_US);
+        }
+        if (ce_after_setup) {
+            GPIO_UP(PIN_TPH_CE);
         }
 
         // B. 依次对 S1, S2, S3, S4 逐点装载数据
@@ -1741,15 +1763,13 @@ static __IRAM_SEC void tph_fire_column_from_address(const TphTestColumn_t *col_d
 		GPIO_DOWN(PIN_TPH_CE);
 
         print_delay_us(20);
-        // Wrap the table index while retaining the usual per-address pulse sequence.
-        addr = addr == 24 ? 0 : addr + 1;
     }
 
     GPIO_DOWN(PIN_TPH_CE);
 }
 __IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data)
 {
-    tph_fire_column_from_address(col_data, 0);
+    tph_fire_column_with_address_timing(col_data, TPH_ADDRESS_REF);
 }
 
 
