@@ -1163,14 +1163,29 @@ static unsigned heart_pixel_phase(unsigned x, unsigned paper_row, bool four_phas
     return ((tile >> ((x / 2) % 4)) ^ x) & 1u;
 }
 
+static unsigned heart_cyan_phase(unsigned x, unsigned paper_row)
+{
+    if (paper_row < (HEART_INTERLACE_PHASES - 1) * HEART_INTERLACE_SHIFT_ROWS) {
+        return heart_pixel_phase(x, paper_row, false);
+    }
+
+    // With odd row shifts, phase parity matching the paper row selects D1.
+    // Each eight-column group gives two D1 nozzles three slots each and two D2 nozzles one each.
+    const unsigned position = (x + heart_pixel_group_hash(x / 8, paper_row)) % 8;
+    const unsigned d1_parity = paper_row % 2;
+    const unsigned parity = position < 6 ? d1_parity : (d1_parity ^ 1u);
+    return parity + 2 * (position % 2);
+}
+
 static bool heart_interlace_pixel(const uint8_t *image, int x, unsigned paper_row,
                                   int src_y, unsigned phase)
 {
     if (x < 0 || x >= HEART_IMAGE_COLUMNS) {
         return false;
     }
-    const bool four_phases = image == g_icon_magenta || image == g_icon_yellow;
-    if (heart_pixel_phase((unsigned)x, paper_row, four_phases) != phase) {
+    const unsigned pixel_phase = image == g_icon_cyan ? heart_cyan_phase((unsigned)x, paper_row) :
+                                                           heart_pixel_phase((unsigned)x, paper_row, true);
+    if (pixel_phase != phase) {
         return false;
     }
     return get_icon_pixel(image, x * SRC_IMG_WIDTH / HEART_IMAGE_COLUMNS, src_y);
@@ -1345,8 +1360,9 @@ static void print_heart_interlace_job(IconPrintJob job)
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS);
     } else {
-        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=%u scans_per_band=%u magenta_phases=4 yellow_phases=4 cyan_phases=2 cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
+        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=%u scans_per_band=%u magenta_phases=4 yellow_phases=4 cyan_d1_weight=6/8 cyan_weight_start_row=%u cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
+                         (unsigned)((HEART_INTERLACE_PHASES - 1) * HEART_INTERLACE_SHIFT_ROWS),
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_FEED_FAULT_CONFIRM_US,
                          heart_domain_delay_columns(0), heart_domain_delay_columns(1),
                          heart_domain_delay_columns(2), heart_domain_delay_columns(3),
