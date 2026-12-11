@@ -951,8 +951,14 @@ void old_generate_icon_from_memoryx(uint32_t row_idx, uint32_t col_idx, TphTestC
 // ============================================================================
 // 3. 扫掠与归位
 // ============================================================================
+enum {
+    ICON_SCAN_STEP_LOW_US = 300,
+    CYAN_RATE_SLOW_STEP_LOW_US = 650,
+};
+
 static void sweep_50mm_icon_line(
-    uint32_t row_idx, unsigned columns, void (*render)(uint32_t, uint32_t, TphTestColumn_t *))
+    uint32_t row_idx, unsigned columns, unsigned step_low_us,
+    void (*render)(uint32_t, uint32_t, TphTestColumn_t *))
 {
     TphTestColumn_t col_data;
 
@@ -960,7 +966,7 @@ static void sweep_50mm_icon_line(
     print_delay_us(20);
 
     for (int step = 0; step < 200; step++) {
-        uint32_t delay = 1000 - ((1000 - 300) * step / 200);
+        uint32_t delay = 1000 - ((1000 - step_low_us) * step / 200);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
@@ -975,12 +981,12 @@ static void sweep_50mm_icon_line(
             GPIO_UP(TPH_MOT_STEP);
             print_delay_us(4);
             GPIO_DOWN(TPH_MOT_STEP);
-            print_delay_us(300); 
+            print_delay_us(step_low_us);
         }
     }
 
     for (int step = 0; step < 200; step++) {
-        uint32_t delay = 300 + ((1000 - 300) * step / 200);
+        uint32_t delay = step_low_us + ((1000 - step_low_us) * step / 200);
         GPIO_UP(TPH_MOT_STEP);
         print_delay_us(4);
         GPIO_DOWN(TPH_MOT_STEP);
@@ -1177,11 +1183,6 @@ static bool my_interlace_ab_pixel(const uint8_t *image, int x, unsigned paper_ro
            heart_pixel_phase((unsigned)x, paper_row, panel % 2 != 0) == phase;
 }
 
-enum {
-    CYAN_REPEAT_REST_AFTER_SCAN = 16,
-    CYAN_REPEAT_REST_MS = 30000,
-};
-
 static bool cyan_repeat_pixel(const uint8_t *image, int x, unsigned paper_row,
                               int src_y, unsigned phase)
 {
@@ -1258,7 +1259,7 @@ static unsigned heart_feed_position(unsigned paper_row)
 typedef enum {
     ICON_JOB_HEART,
     ICON_JOB_MY_INTERLACE_AB,
-    ICON_JOB_CYAN_REPEAT,
+    ICON_JOB_CYAN_RATE_AB,
 } IconPrintJob;
 
 static void print_heart_interlace_job(IconPrintJob job)
@@ -1266,17 +1267,17 @@ static void print_heart_interlace_job(IconPrintJob job)
     static const char *const titles[] = {
         [ICON_JOB_HEART] = "STARTING PRINTING REAL COLOR HEART ICON",
         [ICON_JOB_MY_INTERLACE_AB] = "STARTING M/Y INTERLACE A/B",
-        [ICON_JOB_CYAN_REPEAT] = "STARTING CYAN NOZZLE REPEAT AND REST",
+        [ICON_JOB_CYAN_RATE_AB] = "STARTING CYAN FIRING RATE A/B",
     };
     static const char *const end_markers[] = {
         [ICON_JOB_HEART] = "HEART_PRINT_END",
         [ICON_JOB_MY_INTERLACE_AB] = "MY_INTERLACE_AB_END",
-        [ICON_JOB_CYAN_REPEAT] = "CYAN_REPEAT_END",
+        [ICON_JOB_CYAN_RATE_AB] = "CYAN_RATE_AB_END",
     };
     static void (*const renderers[])(uint32_t, uint32_t, TphTestColumn_t *) = {
         [ICON_JOB_HEART] = render_interlaced_heart_column,
         [ICON_JOB_MY_INTERLACE_AB] = render_my_interlace_ab_column,
-        [ICON_JOB_CYAN_REPEAT] = render_cyan_repeat_column,
+        [ICON_JOB_CYAN_RATE_AB] = render_cyan_repeat_column,
     };
     PHOTO_ARRAY_LOGI("==================================================\r\n");
     PHOTO_ARRAY_LOGI("%s\r\n", titles[job]);
@@ -1286,10 +1287,10 @@ static void print_heart_interlace_job(IconPrintJob job)
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    if (job == ICON_JOB_CYAN_REPEAT) {
-        PHOTO_ARRAY_LOGI("CYAN_REPEAT nozzle_rows=12..17,34..39 scans=%u rest_after_scan=%u rest_ms=%u x_direction=reverse\r\n",
-                         (unsigned)(HEART_INTERLACE_BANDS * HEART_INTERLACE_PHASES),
-                         (unsigned)CYAN_REPEAT_REST_AFTER_SCAN, (unsigned)CYAN_REPEAT_REST_MS);
+    if (job == ICON_JOB_CYAN_RATE_AB) {
+        PHOTO_ARRAY_LOGI("CYAN_RATE_AB order=A,B,A,B,A,B nozzle_rows=12..17,34..39 scans_per_band=%u a_step_low_us=%u b_step_low_us=%u x_direction=reverse\r\n",
+                         (unsigned)HEART_INTERLACE_PHASES, (unsigned)ICON_SCAN_STEP_LOW_US,
+                         (unsigned)CYAN_RATE_SLOW_STEP_LOW_US);
     } else if (job == ICON_JOB_MY_INTERLACE_AB) {
         PHOTO_ARRAY_LOGI("MY_INTERLACE_AB order=M2,M4,Y2,Y4 rows=160..1159 bands=%u scans_per_band=%u shift_rows=%u x_direction=reverse\r\n",
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
@@ -1320,8 +1321,14 @@ static void print_heart_interlace_job(IconPrintJob job)
         if (scan != 0) {
             enable_icon_heater_after_feed();
         }
+        const bool slow = job == ICON_JOB_CYAN_RATE_AB && band % 2 != 0;
+        const unsigned step_low_us = slow ? CYAN_RATE_SLOW_STEP_LOW_US : ICON_SCAN_STEP_LOW_US;
+        if (job == ICON_JOB_CYAN_RATE_AB && phase == 0) {
+            PHOTO_ARRAY_LOGI("CYAN_RATE_AB_BAND band=%u profile=%c first_scan=%u step_low_us=%u\r\n",
+                             band + 1, slow ? 'B' : 'A', scan + 1, step_low_us);
+        }
         PHOTO_ARRAY_LOGI("HEART_INTERLACE_SCAN band=%u subpass=%u\r\n", band + 1, phase + 1);
-        sweep_50mm_icon_line(scan, HEART_SCAN_COLUMNS, renderers[job]);
+        sweep_50mm_icon_line(scan, HEART_SCAN_COLUMNS, step_low_us, renderers[job]);
         disable_icon_heater_for_feed();
 
         // Disable only the carriage output bridge, preserving its translator phase.
@@ -1333,13 +1340,6 @@ static void print_heart_interlace_job(IconPrintJob job)
         carriage_return_50mm_home_icon(HEART_SCAN_COLUMNS);
         if (!feed_ok) {
             break;
-        }
-        if (job == ICON_JOB_CYAN_REPEAT && scan + 1 == CYAN_REPEAT_REST_AFTER_SCAN) {
-            // The head heater is already off and the carriage is home.
-            PHOTO_ARRAY_LOGI("CYAN_REPEAT_REST_BEGIN after_scan=%u ms=%u\r\n",
-                             scan + 1, (unsigned)CYAN_REPEAT_REST_MS);
-            rtos_delay_milliseconds(CYAN_REPEAT_REST_MS);
-            PHOTO_ARRAY_LOGI("CYAN_REPEAT_REST_END next_scan=%u\r\n", scan + 2);
         }
     }
 
@@ -1368,9 +1368,9 @@ void print_my_interlace_ab_demo(void)
     print_heart_interlace_job(ICON_JOB_MY_INTERLACE_AB);
 }
 
-void print_cyan_repeat_demo(void)
+void print_cyan_rate_ab_demo(void)
 {
-    print_heart_interlace_job(ICON_JOB_CYAN_REPEAT);
+    print_heart_interlace_job(ICON_JOB_CYAN_RATE_AB);
 }
 
 
@@ -1420,13 +1420,13 @@ void print_red_banding_test(void)
     bk_motor_gpio_config_init();
     start_icon_print_motion();
 
-    sweep_50mm_icon_line(0, 1222, render_red_banding_column);
+    sweep_50mm_icon_line(0, 1222, ICON_SCAN_STEP_LOW_US, render_red_banding_column);
     disable_icon_heater_for_feed();
     bool feed_ok = heart_feed_paper(1, RED_BANDING_FEED_HALF_STEPS);
     carriage_return_50mm_home_icon(1222);
     if (feed_ok) {
         enable_icon_heater_after_feed();
-        sweep_50mm_icon_line(1, 1222, render_red_banding_column);
+        sweep_50mm_icon_line(1, 1222, ICON_SCAN_STEP_LOW_US, render_red_banding_column);
         disable_icon_heater_for_feed();
         carriage_return_50mm_home_icon(1222);
         feed_ok = heart_feed_paper(0, 625);
