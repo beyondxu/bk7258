@@ -1177,6 +1177,33 @@ static bool my_interlace_ab_pixel(const uint8_t *image, int x, unsigned paper_ro
            heart_pixel_phase((unsigned)x, paper_row, panel % 2 != 0) == phase;
 }
 
+static bool cyan_load_ab_pixel(const uint8_t *image, int x, unsigned paper_row,
+                                int src_y, unsigned phase)
+{
+    enum { FIRST_X = 60, PANEL_PITCH = 280, PANEL_WIDTH = 220, FIRST_ROW = 160,
+           ROW_PERIOD = 64, CYAN_ROWS = 20, LAST_ROW = FIRST_ROW + 15 * ROW_PERIOD };
+    (void)src_y;
+    if (x < FIRST_X || paper_row < FIRST_ROW || paper_row >= LAST_ROW) {
+        return false;
+    }
+    const unsigned offset = (unsigned)(x - FIRST_X);
+    const unsigned panel = offset / PANEL_PITCH;
+    const unsigned panel_x = offset % PANEL_PITCH;
+    if (panel >= 4 || panel_x >= PANEL_WIDTH) {
+        return false;
+    }
+
+    // Put the reference cyan on the same paper rows in all four panels.
+    // Add M+Y between those rows only in the two center panels.
+    const bool cyan_row = (paper_row - FIRST_ROW) % ROW_PERIOD < CYAN_ROWS;
+    const bool cyan = image == g_icon_cyan;
+    if (cyan_row != cyan || (!cyan && (panel == 0 || panel == 3))) {
+        return false;
+    }
+
+    return heart_pixel_phase(panel_x, paper_row, !cyan) == phase;
+}
+
 typedef bool (*HeartInterlacePixel)(const uint8_t *, int, unsigned, int, unsigned);
 
 static void render_heart_interlace_column(uint32_t scan, uint32_t column, TphTestColumn_t *data,
@@ -1221,24 +1248,51 @@ static void render_my_interlace_ab_column(uint32_t scan, uint32_t column, TphTes
     render_heart_interlace_column(scan, column, data, my_interlace_ab_pixel);
 }
 
+static void render_cyan_load_ab_column(uint32_t scan, uint32_t column, TphTestColumn_t *data)
+{
+    render_heart_interlace_column(scan, column, data, cyan_load_ab_pixel);
+}
+
 static unsigned heart_feed_position(unsigned paper_row)
 {
     const unsigned denominator = 200 * HEART_FEED_STEP_RATIO;
     return (paper_row * HEART_LEGACY_FEED_STEPS + denominator / 2) / denominator;
 }
 
-static void print_heart_interlace_job(bool comparison)
+typedef enum {
+    ICON_JOB_HEART,
+    ICON_JOB_MY_INTERLACE_AB,
+    ICON_JOB_CYAN_LOAD_AB,
+} IconPrintJob;
+
+static void print_heart_interlace_job(IconPrintJob job)
 {
+    static const char *const titles[] = {
+        [ICON_JOB_HEART] = "STARTING PRINTING REAL COLOR HEART ICON",
+        [ICON_JOB_MY_INTERLACE_AB] = "STARTING M/Y INTERLACE A/B",
+        [ICON_JOB_CYAN_LOAD_AB] = "STARTING CYAN MIXED-COLOR LOAD A/B",
+    };
+    static const char *const end_markers[] = {
+        [ICON_JOB_HEART] = "HEART_PRINT_END",
+        [ICON_JOB_MY_INTERLACE_AB] = "MY_INTERLACE_AB_END",
+        [ICON_JOB_CYAN_LOAD_AB] = "CYAN_LOAD_AB_END",
+    };
+    static void (*const renderers[])(uint32_t, uint32_t, TphTestColumn_t *) = {
+        [ICON_JOB_HEART] = render_interlaced_heart_column,
+        [ICON_JOB_MY_INTERLACE_AB] = render_my_interlace_ab_column,
+        [ICON_JOB_CYAN_LOAD_AB] = render_cyan_load_ab_column,
+    };
     PHOTO_ARRAY_LOGI("==================================================\r\n");
-    PHOTO_ARRAY_LOGI("%s\r\n", comparison ? "STARTING M/Y INTERLACE A/B" :
-                                             "STARTING PRINTING REAL COLOR HEART ICON");
+    PHOTO_ARRAY_LOGI("%s\r\n", titles[job]);
     PHOTO_ARRAY_LOGI("==================================================\r\n");
 
     dwt_delay_init();
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    if (comparison) {
+    if (job == ICON_JOB_CYAN_LOAD_AB) {
+        PHOTO_ARRAY_LOGI("CYAN_LOAD_AB order=C,C_MY,C_MY,C cyan_rows=20 period_rows=64 repeats=15 cyan_phases=2 my_phases=4 x_direction=reverse\r\n");
+    } else if (job == ICON_JOB_MY_INTERLACE_AB) {
         PHOTO_ARRAY_LOGI("MY_INTERLACE_AB order=M2,M4,Y2,Y4 rows=160..1159 bands=%u scans_per_band=%u shift_rows=%u x_direction=reverse\r\n",
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS);
@@ -1269,8 +1323,7 @@ static void print_heart_interlace_job(bool comparison)
             enable_icon_heater_after_feed();
         }
         PHOTO_ARRAY_LOGI("HEART_INTERLACE_SCAN band=%u subpass=%u\r\n", band + 1, phase + 1);
-        sweep_50mm_icon_line(scan, HEART_SCAN_COLUMNS,
-                             comparison ? render_my_interlace_ab_column : render_interlaced_heart_column);
+        sweep_50mm_icon_line(scan, HEART_SCAN_COLUMNS, renderers[job]);
         disable_icon_heater_for_feed();
 
         // Disable only the carriage output bridge, preserving its translator phase.
@@ -1295,19 +1348,24 @@ static void print_heart_interlace_job(bool comparison)
     tph_power_off();
 
     PHOTO_ARRAY_LOGI("==================================================\r\n");
-    PHOTO_ARRAY_LOGI("%s status=%s\r\n", comparison ? "MY_INTERLACE_AB_END" : "HEART_PRINT_END",
+    PHOTO_ARRAY_LOGI("%s status=%s\r\n", end_markers[job],
                      feed_ok ? "complete" : "paper_feed_fault");
     PHOTO_ARRAY_LOGI("==================================================\r\n");
 }
 
 void print_real_icon_demo(void)
 {
-    print_heart_interlace_job(false);
+    print_heart_interlace_job(ICON_JOB_HEART);
 }
 
 void print_my_interlace_ab_demo(void)
 {
-    print_heart_interlace_job(true);
+    print_heart_interlace_job(ICON_JOB_MY_INTERLACE_AB);
+}
+
+void print_cyan_load_ab_demo(void)
+{
+    print_heart_interlace_job(ICON_JOB_CYAN_LOAD_AB);
 }
 
 
