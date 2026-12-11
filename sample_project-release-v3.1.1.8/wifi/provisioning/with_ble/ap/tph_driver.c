@@ -1177,26 +1177,27 @@ static bool my_interlace_ab_pixel(const uint8_t *image, int x, unsigned paper_ro
            heart_pixel_phase((unsigned)x, paper_row, panel % 2 != 0) == phase;
 }
 
-static bool cyan_interlace_ab_pixel(const uint8_t *image, int x, unsigned paper_row,
-                                int src_y, unsigned phase)
+enum {
+    CYAN_REPEAT_REST_AFTER_SCAN = 16,
+    CYAN_REPEAT_REST_MS = 30000,
+};
+
+static bool cyan_repeat_pixel(const uint8_t *image, int x, unsigned paper_row,
+                              int src_y, unsigned phase)
 {
-    enum { FIRST_X = 60, PANEL_PITCH = 280, PANEL_WIDTH = 220, FIRST_ROW = 160,
-           ROW_PERIOD = 64, CYAN_ROWS = 20, LAST_ROW = FIRST_ROW + 15 * ROW_PERIOD };
+    enum { FIRST_X = 60, PANEL_PITCH = 280, PANEL_WIDTH = 220 };
     (void)src_y;
-    if (image != g_icon_cyan || x < FIRST_X || paper_row < FIRST_ROW || paper_row >= LAST_ROW ||
-        (paper_row - FIRST_ROW) % ROW_PERIOD >= CYAN_ROWS) {
+    if (image != g_icon_cyan || x < FIRST_X) {
         return false;
     }
     const unsigned offset = (unsigned)(x - FIRST_X);
-    const unsigned panel = offset / PANEL_PITCH;
-    const unsigned panel_x = offset % PANEL_PITCH;
-    if (panel >= 4 || panel_x >= PANEL_WIDTH) {
+    if (offset / PANEL_PITCH >= 4 || offset % PANEL_PITCH >= PANEL_WIDTH) {
         return false;
     }
 
-    // Put another two-phase reference on the right to bracket the center panels.
-    const bool four_phases = panel == 1 || panel == 2;
-    return heart_pixel_phase(panel_x, paper_row, four_phases) == phase;
+    // Use the same physical nozzles at every paper position.
+    const unsigned row = (paper_row - phase * HEART_INTERLACE_SHIFT_ROWS) % 200;
+    return (row >= 12 && row < 18) || (row >= 34 && row < 40);
 }
 
 typedef bool (*HeartInterlacePixel)(const uint8_t *, int, unsigned, int, unsigned);
@@ -1243,9 +1244,9 @@ static void render_my_interlace_ab_column(uint32_t scan, uint32_t column, TphTes
     render_heart_interlace_column(scan, column, data, my_interlace_ab_pixel);
 }
 
-static void render_cyan_interlace_ab_column(uint32_t scan, uint32_t column, TphTestColumn_t *data)
+static void render_cyan_repeat_column(uint32_t scan, uint32_t column, TphTestColumn_t *data)
 {
-    render_heart_interlace_column(scan, column, data, cyan_interlace_ab_pixel);
+    render_heart_interlace_column(scan, column, data, cyan_repeat_pixel);
 }
 
 static unsigned heart_feed_position(unsigned paper_row)
@@ -1257,7 +1258,7 @@ static unsigned heart_feed_position(unsigned paper_row)
 typedef enum {
     ICON_JOB_HEART,
     ICON_JOB_MY_INTERLACE_AB,
-    ICON_JOB_CYAN_INTERLACE_AB,
+    ICON_JOB_CYAN_REPEAT,
 } IconPrintJob;
 
 static void print_heart_interlace_job(IconPrintJob job)
@@ -1265,17 +1266,17 @@ static void print_heart_interlace_job(IconPrintJob job)
     static const char *const titles[] = {
         [ICON_JOB_HEART] = "STARTING PRINTING REAL COLOR HEART ICON",
         [ICON_JOB_MY_INTERLACE_AB] = "STARTING M/Y INTERLACE A/B",
-        [ICON_JOB_CYAN_INTERLACE_AB] = "STARTING CYAN INTERLACE A/B",
+        [ICON_JOB_CYAN_REPEAT] = "STARTING CYAN NOZZLE REPEAT AND REST",
     };
     static const char *const end_markers[] = {
         [ICON_JOB_HEART] = "HEART_PRINT_END",
         [ICON_JOB_MY_INTERLACE_AB] = "MY_INTERLACE_AB_END",
-        [ICON_JOB_CYAN_INTERLACE_AB] = "CYAN_INTERLACE_AB_END",
+        [ICON_JOB_CYAN_REPEAT] = "CYAN_REPEAT_END",
     };
     static void (*const renderers[])(uint32_t, uint32_t, TphTestColumn_t *) = {
         [ICON_JOB_HEART] = render_interlaced_heart_column,
         [ICON_JOB_MY_INTERLACE_AB] = render_my_interlace_ab_column,
-        [ICON_JOB_CYAN_INTERLACE_AB] = render_cyan_interlace_ab_column,
+        [ICON_JOB_CYAN_REPEAT] = render_cyan_repeat_column,
     };
     PHOTO_ARRAY_LOGI("==================================================\r\n");
     PHOTO_ARRAY_LOGI("%s\r\n", titles[job]);
@@ -1285,8 +1286,10 @@ static void print_heart_interlace_job(IconPrintJob job)
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    if (job == ICON_JOB_CYAN_INTERLACE_AB) {
-        PHOTO_ARRAY_LOGI("CYAN_INTERLACE_AB order=C2,C4,C4,C2 cyan_rows=20 period_rows=64 repeats=15 x_direction=reverse\r\n");
+    if (job == ICON_JOB_CYAN_REPEAT) {
+        PHOTO_ARRAY_LOGI("CYAN_REPEAT nozzle_rows=12..17,34..39 scans=%u rest_after_scan=%u rest_ms=%u x_direction=reverse\r\n",
+                         (unsigned)(HEART_INTERLACE_BANDS * HEART_INTERLACE_PHASES),
+                         (unsigned)CYAN_REPEAT_REST_AFTER_SCAN, (unsigned)CYAN_REPEAT_REST_MS);
     } else if (job == ICON_JOB_MY_INTERLACE_AB) {
         PHOTO_ARRAY_LOGI("MY_INTERLACE_AB order=M2,M4,Y2,Y4 rows=160..1159 bands=%u scans_per_band=%u shift_rows=%u x_direction=reverse\r\n",
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
@@ -1331,6 +1334,13 @@ static void print_heart_interlace_job(IconPrintJob job)
         if (!feed_ok) {
             break;
         }
+        if (job == ICON_JOB_CYAN_REPEAT && scan + 1 == CYAN_REPEAT_REST_AFTER_SCAN) {
+            // The head heater is already off and the carriage is home.
+            PHOTO_ARRAY_LOGI("CYAN_REPEAT_REST_BEGIN after_scan=%u ms=%u\r\n",
+                             scan + 1, (unsigned)CYAN_REPEAT_REST_MS);
+            rtos_delay_milliseconds(CYAN_REPEAT_REST_MS);
+            PHOTO_ARRAY_LOGI("CYAN_REPEAT_REST_END next_scan=%u\r\n", scan + 2);
+        }
     }
 
     GPIO_UP(TPH_MOT_EN);
@@ -1358,9 +1368,9 @@ void print_my_interlace_ab_demo(void)
     print_heart_interlace_job(ICON_JOB_MY_INTERLACE_AB);
 }
 
-void print_cyan_interlace_ab_demo(void)
+void print_cyan_repeat_demo(void)
 {
-    print_heart_interlace_job(ICON_JOB_CYAN_INTERLACE_AB);
+    print_heart_interlace_job(ICON_JOB_CYAN_REPEAT);
 }
 
 
