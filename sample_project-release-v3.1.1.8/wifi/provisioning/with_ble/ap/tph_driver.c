@@ -1201,6 +1201,25 @@ static bool cyan_repeat_pixel(const uint8_t *image, int x, unsigned paper_row,
     return (row >= 12 && row < 18) || (row >= 34 && row < 40);
 }
 
+enum {
+    CYAN_NOZZLE_MAP_COPIES = 3,
+    CYAN_NOZZLE_MAP_FEED_ROWS = 224,
+};
+
+static bool cyan_nozzle_map_pixel(const uint8_t *image, int x, unsigned paper_row,
+                                  int src_y, unsigned phase)
+{
+    enum { FIRST_X = 40, LANE_COUNT = 8, LANE_PITCH = 140, LINE_WIDTH = 110 };
+    (void)src_y;
+    if (image != g_icon_cyan || phase != 0 || x < FIRST_X) {
+        return false;
+    }
+    const unsigned nozzle = paper_row % 200;
+    const unsigned offset = (unsigned)(x - FIRST_X);
+    // Separate neighboring nozzles in X so thin or missing rows remain visible.
+    return offset / LANE_PITCH == nozzle % LANE_COUNT && offset % LANE_PITCH < LINE_WIDTH;
+}
+
 typedef bool (*HeartInterlacePixel)(const uint8_t *, int, unsigned, int, unsigned);
 
 static void render_heart_interlace_column(uint32_t scan, uint32_t column, TphTestColumn_t *data,
@@ -1250,6 +1269,11 @@ static void render_cyan_repeat_column(uint32_t scan, uint32_t column, TphTestCol
     render_heart_interlace_column(scan, column, data, cyan_repeat_pixel);
 }
 
+static void render_cyan_nozzle_map_column(uint32_t scan, uint32_t column, TphTestColumn_t *data)
+{
+    render_heart_interlace_column(scan, column, data, cyan_nozzle_map_pixel);
+}
+
 static unsigned heart_feed_position(unsigned paper_row)
 {
     const unsigned denominator = 200 * HEART_FEED_STEP_RATIO;
@@ -1260,6 +1284,7 @@ typedef enum {
     ICON_JOB_HEART,
     ICON_JOB_MY_INTERLACE_AB,
     ICON_JOB_CYAN_RATE_AB,
+    ICON_JOB_CYAN_NOZZLE_MAP,
 } IconPrintJob;
 
 static void print_heart_interlace_job(IconPrintJob job)
@@ -1268,16 +1293,19 @@ static void print_heart_interlace_job(IconPrintJob job)
         [ICON_JOB_HEART] = "STARTING PRINTING REAL COLOR HEART ICON",
         [ICON_JOB_MY_INTERLACE_AB] = "STARTING M/Y INTERLACE A/B",
         [ICON_JOB_CYAN_RATE_AB] = "STARTING CYAN FIRING RATE A/B",
+        [ICON_JOB_CYAN_NOZZLE_MAP] = "STARTING CYAN NOZZLE MAP",
     };
     static const char *const end_markers[] = {
         [ICON_JOB_HEART] = "HEART_PRINT_END",
         [ICON_JOB_MY_INTERLACE_AB] = "MY_INTERLACE_AB_END",
         [ICON_JOB_CYAN_RATE_AB] = "CYAN_RATE_AB_END",
+        [ICON_JOB_CYAN_NOZZLE_MAP] = "CYAN_NOZZLE_MAP_END",
     };
     static void (*const renderers[])(uint32_t, uint32_t, TphTestColumn_t *) = {
         [ICON_JOB_HEART] = render_interlaced_heart_column,
         [ICON_JOB_MY_INTERLACE_AB] = render_my_interlace_ab_column,
         [ICON_JOB_CYAN_RATE_AB] = render_cyan_repeat_column,
+        [ICON_JOB_CYAN_NOZZLE_MAP] = render_cyan_nozzle_map_column,
     };
     PHOTO_ARRAY_LOGI("==================================================\r\n");
     PHOTO_ARRAY_LOGI("%s\r\n", titles[job]);
@@ -1287,7 +1315,11 @@ static void print_heart_interlace_job(IconPrintJob job)
     tph_gpio_init();
     bk_motor_gpio_config_init();
 
-    if (job == ICON_JOB_CYAN_RATE_AB) {
+    const bool nozzle_map = job == ICON_JOB_CYAN_NOZZLE_MAP;
+    if (nozzle_map) {
+        PHOTO_ARRAY_LOGI("CYAN_NOZZLE_MAP copies=%u nozzles=200 lanes=8 lane=nozzle_mod_8 feed_rows=%u x_direction=reverse\r\n",
+                         (unsigned)CYAN_NOZZLE_MAP_COPIES, (unsigned)CYAN_NOZZLE_MAP_FEED_ROWS);
+    } else if (job == ICON_JOB_CYAN_RATE_AB) {
         PHOTO_ARRAY_LOGI("CYAN_RATE_AB order=A,B,A,B,A,B nozzle_rows=12..17,34..39 scans_per_band=%u a_step_low_us=%u b_step_low_us=%u x_direction=reverse\r\n",
                          (unsigned)HEART_INTERLACE_PHASES, (unsigned)ICON_SCAN_STEP_LOW_US,
                          (unsigned)CYAN_RATE_SLOW_STEP_LOW_US);
@@ -1311,12 +1343,15 @@ static void print_heart_interlace_job(IconPrintJob job)
 
     bool feed_ok = true;
     unsigned prior_half_steps = 0;
-    for (unsigned scan = 0; scan < HEART_INTERLACE_BANDS * HEART_INTERLACE_PHASES; ++scan) {
+    const unsigned scan_stride = nozzle_map ? HEART_INTERLACE_PHASES : 1;
+    const unsigned bands = nozzle_map ? CYAN_NOZZLE_MAP_COPIES : HEART_INTERLACE_BANDS;
+    for (unsigned scan = 0; scan < bands * HEART_INTERLACE_PHASES; scan += scan_stride) {
         const unsigned band = scan / HEART_INTERLACE_PHASES;
         const unsigned phase = scan % HEART_INTERLACE_PHASES;
-        const unsigned next_row = phase + 1 == HEART_INTERLACE_PHASES ?
-                                  (band + 1) * 200 :
-                                  band * 200 + (phase + 1) * HEART_INTERLACE_SHIFT_ROWS;
+        const unsigned next_scan = scan + scan_stride;
+        const unsigned band_pitch = nozzle_map ? CYAN_NOZZLE_MAP_FEED_ROWS : 200;
+        const unsigned next_row = (next_scan / HEART_INTERLACE_PHASES) * band_pitch +
+                                  (next_scan % HEART_INTERLACE_PHASES) * HEART_INTERLACE_SHIFT_ROWS;
         const unsigned next_half_steps = heart_feed_position(next_row);
         if (scan != 0) {
             enable_icon_heater_after_feed();
@@ -1333,7 +1368,7 @@ static void print_heart_interlace_job(IconPrintJob job)
 
         // Disable only the carriage output bridge, preserving its translator phase.
         GPIO_UP(TPH_MOT_EN);
-        feed_ok = heart_feed_paper(scan + 1, next_half_steps - prior_half_steps);
+        feed_ok = heart_feed_paper(scan / scan_stride + 1, next_half_steps - prior_half_steps);
         prior_half_steps = next_half_steps;
         GPIO_DOWN(TPH_MOT_EN);
         rtos_delay_milliseconds(10);
@@ -1371,6 +1406,11 @@ void print_my_interlace_ab_demo(void)
 void print_cyan_rate_ab_demo(void)
 {
     print_heart_interlace_job(ICON_JOB_CYAN_RATE_AB);
+}
+
+void print_cyan_nozzle_map_demo(void)
+{
+    print_heart_interlace_job(ICON_JOB_CYAN_NOZZLE_MAP);
 }
 
 
