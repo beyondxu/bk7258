@@ -1196,17 +1196,18 @@ static unsigned heart_pixel_phase(unsigned x, unsigned paper_row, bool four_phas
 
 enum {
     HEART_MY_PHASES = 2 * HEART_INTERLACE_PHASES,
-    HEART_MY_EXTRA_ROWS = 19,
+    HEART_EIGHT_PAIR_ROWS = 44,
+    HEART_MY_EXTRA_ROWS = 21,
 };
 
-// Keep the original four positions. Insert a second sweep 19 rows
-// later so the two sets of physical nozzle rows use different addresses.
+// The address pattern repeats every 25 physical rows. The eight shifts
+// cover residues 0,3,7,9,13,15,19,21 with opposite parity within each pair.
 static unsigned heart_scan_shift(unsigned phase, bool eight_pass)
 {
     if (!eight_pass) {
         return phase * HEART_INTERLACE_SHIFT_ROWS;
     }
-    return (phase / 2) * HEART_INTERLACE_SHIFT_ROWS + (phase % 2) * HEART_MY_EXTRA_ROWS;
+    return (phase / 2) * HEART_EIGHT_PAIR_ROWS + (phase % 2) * HEART_MY_EXTRA_ROWS;
 }
 
 static unsigned heart_my_phase(unsigned x, unsigned paper_row)
@@ -1225,7 +1226,7 @@ static unsigned heart_cyan_phase(unsigned x, unsigned paper_row)
         return heart_my_phase(x, paper_row);
     }
 
-    // Adjacent sweeps in each pair differ by 19 rows, so they use opposite
+    // Adjacent sweeps in each pair differ by 21 rows, so they use opposite
     // data lines. Give each pair three D1 slots and one D2 slot per 16 columns.
     const unsigned pos = (x + heart_pixel_group_hash(x / 16, paper_row)) % 16;
     const unsigned base = 2 * (pos % 4);
@@ -1430,10 +1431,10 @@ static void print_heart_interlace_job(IconPrintJob job)
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS);
     } else {
-        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y feed_guard=sample50 m_pair=D3_75,REF,D4_75 marker=D3 controls=M,Y,Y,M bands=%u scans_per_band=%u magenta_phases=8 yellow_phases=8 extra_rows=%u cyan_phases=8 cyan_d1_weight=12/16 cyan_weight_start_row=%u cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
+        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y spread25=44_21 feed_guard=sample50 m_pair=D3_75,REF,D4_75 marker=D3 controls=M,Y,Y,M bands=%u scans_per_band=%u magenta_phases=8 yellow_phases=8 extra_rows=%u cyan_phases=8 cyan_d1_weight=12/16 cyan_weight_start_row=%u cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_MY_PHASES, (unsigned)HEART_MY_EXTRA_ROWS,
                          heart_scan_shift(HEART_MY_PHASES - 1, true),
-                         (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_FEED_FAULT_CONFIRM_US,
+                         (unsigned)HEART_EIGHT_PAIR_ROWS, (unsigned)HEART_FEED_FAULT_CONFIRM_US,
                          heart_domain_delay_columns(0), heart_domain_delay_columns(1),
                          heart_domain_delay_columns(2), heart_domain_delay_columns(3),
                          heart_domain_delay_columns(4), heart_domain_delay_columns(5));
