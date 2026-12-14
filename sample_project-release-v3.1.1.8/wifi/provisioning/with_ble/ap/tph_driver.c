@@ -1041,7 +1041,12 @@ static void carriage_return_50mm_home_icon(unsigned columns) {
 // ============================================================================
 // 4. 【彩色爱心图案打印总入口】print_real_icon_demo
 // ============================================================================
-enum { HEART_FEED_FAULT_CONFIRM_US = 500 };
+enum {
+    HEART_FEED_FAULT_CONFIRM_US = 500,
+    FEED_SAMPLE_US = 50,
+    FEED_LOW_LIMIT = HEART_FEED_FAULT_CONFIRM_US / FEED_SAMPLE_US,
+    FEED_SAMPLE_LIMIT = 2000 / FEED_SAMPLE_US
+};
 
 static bool heart_feed_paper(unsigned pass, unsigned steps)
 {
@@ -1058,14 +1063,25 @@ static bool heart_feed_paper(unsigned pass, unsigned steps)
 
     for (; ; ++sent) {
         if (bk_gpio_get_input(PAPER_MOT_nFA) == 0) {
-            // Recheck with STEP low before treating a short glitch as a driver fault.
-            print_delay_us(HEART_FEED_FAULT_CONFIRM_US);
+            // Hold STEP low throughout qualification. Two isolated lows
+            // separated by a high do not prove a sustained driver fault.
             ++fault_pulses;
-            if (!bk_gpio_get_input(PAPER_MOT_nFA)) {
-                GPIO_UP(PAPER_MOT_EN);
-                PHOTO_ARRAY_LOGI("HEART_FEED_STOP pass=%u sent=%u requested=%u reason=nfault_held_low nFAULT45=0 fault_pulses=%u\r\n",
-                                 pass, sent, steps, fault_pulses);
-                return false;
+            unsigned low = 1, high = 0;
+            for (unsigned sample = 1; ; ++sample) {
+                print_delay_us(FEED_SAMPLE_US);
+                const int level = bk_gpio_get_input(PAPER_MOT_nFA);
+                low = level ? 0 : low + 1;
+                high = level ? high + 1 : 0;
+                if (sample >= FEED_LOW_LIMIT && high >= 3) {
+                    break;
+                }
+                if (low > FEED_LOW_LIMIT || sample >= FEED_SAMPLE_LIMIT) {
+                    GPIO_UP(PAPER_MOT_EN);
+                    PHOTO_ARRAY_LOGI("HEART_FEED_STOP pass=%u sent=%u requested=%u reason=%s nFAULT45=%d fault_pulses=%u samples=%u low_run=%u\r\n",
+                                     pass, sent, steps, low > FEED_LOW_LIMIT ? "nfault_held_low" : "nfault_unstable",
+                                     level, fault_pulses, sample + 1, low);
+                    return false;
+                }
             }
         }
         if (sent == steps) {
@@ -1414,7 +1430,7 @@ static void print_heart_interlace_job(IconPrintJob job)
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS);
     } else {
-        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y m_pair=D3_75,REF,D4_75 marker=D3 controls=M,Y,Y,M bands=%u scans_per_band=%u magenta_phases=8 yellow_phases=8 extra_rows=%u cyan_phases=8 cyan_d1_weight=12/16 cyan_weight_start_row=%u cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
+        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y feed_guard=sample50 m_pair=D3_75,REF,D4_75 marker=D3 controls=M,Y,Y,M bands=%u scans_per_band=%u magenta_phases=8 yellow_phases=8 extra_rows=%u cyan_phases=8 cyan_d1_weight=12/16 cyan_weight_start_row=%u cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_MY_PHASES, (unsigned)HEART_MY_EXTRA_ROWS,
                          heart_scan_shift(HEART_MY_PHASES - 1, true),
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_FEED_FAULT_CONFIRM_US,
@@ -1454,6 +1470,7 @@ static void print_heart_interlace_job(IconPrintJob job)
         PHOTO_ARRAY_LOGI("HEART_INTERLACE_SCAN band=%u subpass=%u\r\n", band + 1, phase + 1);
         sweep_50mm_icon_line(scan, HEART_SCAN_COLUMNS, step_low_us, TPH_ADDRESS_REF, renderers[job]);
         disable_icon_heater_for_feed();
+        PHOTO_ARRAY_LOGI("HEART_SWEEP_DONE scan=%u\r\n", scan + 1);
 
         // Disable only the carriage output bridge, preserving its translator phase.
         GPIO_UP(TPH_MOT_EN);
@@ -1462,6 +1479,7 @@ static void print_heart_interlace_job(IconPrintJob job)
         GPIO_DOWN(TPH_MOT_EN);
         rtos_delay_milliseconds(10);
         carriage_return_50mm_home_icon(HEART_SCAN_COLUMNS);
+        PHOTO_ARRAY_LOGI("HEART_RETURN_DONE scan=%u feed_ok=%u\r\n", scan + 1, (unsigned)feed_ok);
         if (!feed_ok) {
             break;
         }
