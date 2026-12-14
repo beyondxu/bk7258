@@ -1,4 +1,5 @@
 #include "tph_driver.h"
+#include <driver/aon_rtc.h>
 #include "motor_sdk_driver.h"
 #include <stdio.h>
 #include "modules/pm.h"
@@ -1858,11 +1859,161 @@ static __IRAM_SEC void tph_fire_column_with_address_timing(const TphTestColumn_t
 
     GPIO_DOWN(PIN_TPH_CE);
 }
-__IRAM_SEC void tph_fire_one_column(const TphTestColumn_t *col_data)
+// Bench build only. Never enable the boost or heater in this test.
+enum { SLOT_CYCLES = 252, LOW_CYCLES = 184, TEST_COLUMNS = 64 };
+typedef struct {
+    uint32_t a[7], data[4][6];
+} ScopeAddress;
+static ScopeAddress wave[25];
+static uint32_t falls[100], rises[100];
+static bool bench_ready, mask_irqs, counter_failed;
+
+static void prepare_wave(const TphTestColumn_t *col)
 {
-    tph_fire_column_with_address_timing(col_data, TPH_ADDRESS_REF);
+    for (unsigned a = 0; a < 25; ++a) {
+        for (unsigned i = 0; i < 7; ++i)
+            wave[a].a[i] = ((TPH_ADDR_TABLE[a] >> i) & 1u) << 1;
+        for (unsigned s = 0; s < 4; ++s) {
+            unsigned bit = 2 * (s * 25 + a);
+            const uint8_t *planes[] = {col->c_data, col->m_data, col->y_data};
+            for (unsigned d = 0; d < 6; ++d)
+                wave[a].data[s][d] = ((planes[d/2][bit/8] >> (bit%8 + d%2)) & 1u) << 1;
+        }
+    }
 }
 
+// Same output register encoding as GPIO_UP/DOWN. Avoid a data-dependent
+// number of writes. Timestamps are software observations after DSB.
+#define WAVE_WRITE(pin, value) (*(volatile uint32_t *)(SOC_AON_GPIO_REG_BASE + 4u*(pin)) = (value))
+#define WAVE_WAIT(when) do { \
+    unsigned limit = 128; \
+    while ((int32_t)(DWT_CYCCNT - (when)) < 0) { \
+        if (!--limit) goto stalled; \
+    } \
+} while (0)
+#define WAVE_SECTION(k, pin) do { \
+    const uint32_t *v = w->data[k]; \
+    WAVE_WRITE(PIN_TPH_D1,v[0]); WAVE_WRITE(PIN_TPH_D2,v[1]); \
+    WAVE_WRITE(PIN_TPH_D3,v[2]); WAVE_WRITE(PIN_TPH_D4,v[3]); \
+    WAVE_WRITE(PIN_TPH_D5,v[4]); WAVE_WRITE(PIN_TPH_D6,v[5]); \
+    WAVE_WAIT(deadline); \
+    GPIO_DOWN(pin); \
+    __asm volatile("dsb" ::: "memory"); \
+    uint32_t t = DWT_CYCCNT; \
+    falls[4*a+k] = t; \
+    WAVE_WAIT(t + LOW_CYCLES); \
+    GPIO_UP(pin); \
+    __asm volatile("dsb" ::: "memory"); \
+    rises[4*a+k] = DWT_CYCCNT; \
+    deadline += SLOT_CYCLES; \
+} while (0)
+
+__attribute__((section(".itcm"), noinline)) void tph_fire_one_column(const TphTestColumn_t *col_data)
+{
+    if (!bench_ready || !col_data || counter_failed) return;
+    prepare_wave(col_data);
+    uint32_t saved;
+    __asm volatile("mrs %0, primask" : "=r"(saved) :: "memory");
+    if (mask_irqs) __asm volatile("cpsid i" ::: "memory");
+    GPIO_UP(PIN_SCOPE_TRIGGER);
+    uint32_t deadline = DWT_CYCCNT + SLOT_CYCLES;
+    for (unsigned a = 0; a < 25; ++a) {
+        const ScopeAddress *w = &wave[a];
+        WAVE_WRITE(PIN_TPH_A1,w->a[0]); WAVE_WRITE(PIN_TPH_A2,w->a[1]);
+        WAVE_WRITE(PIN_TPH_A3,w->a[2]); WAVE_WRITE(PIN_TPH_A4,w->a[3]);
+        WAVE_WRITE(PIN_TPH_A5,w->a[4]); WAVE_WRITE(PIN_TPH_A6,w->a[5]);
+        WAVE_WRITE(PIN_TPH_A7,w->a[6]);
+        if (!a) GPIO_UP(PIN_TPH_CE);
+        WAVE_SECTION(0, PIN_TPH_S1);
+        WAVE_SECTION(1, PIN_TPH_S2);
+        WAVE_SECTION(2, PIN_TPH_S3);
+        WAVE_SECTION(3, PIN_TPH_S4);
+    }
+    goto finish;
+stalled:
+    counter_failed = true;
+finish:
+    GPIO_DOWN(PIN_TPH_CE);
+    GPIO_DOWN(PIN_SCOPE_TRIGGER);
+    __asm volatile("dsb\n msr primask, %0" :: "r"(saved) : "memory");
+}
+#undef WAVE_WAIT
+#undef WAVE_WRITE
+#undef WAVE_SECTION
+
+void tph_dwt_bench(void)
+{
+    bk_motor_gpio_config_init();
+    bk_motor_boost_power(0);
+    tph_gpio_init();
+    GPIO_DOWN(PIN_TPH_ENABLE);
+    GPIO_DOWN(PIN_VDD15V_EN);
+    TPH_LOGI("DWT_BENCH_V1 heat=off boost=off motion=off slot=252 target=1008 units=cycles\r\n");
+    // AP frequency voting goes through the mailbox. Check actual active
+    // cycle rate against an independent clock instead of the AP vote cache.
+    int vote = bk_pm_module_vote_cpu_freq(PM_DEV_ID_DEFAULT, PM_CPU_FRQ_480M);
+    rtos_delay_milliseconds(20);
+    uint64_t start_us = bk_aon_rtc_get_us();
+    uint32_t start = DWT_CYCCNT;
+    for (unsigned i = 0; i < 2000000 && DWT_CYCCNT - start < 4800000u; ++i) {}
+    uint32_t cycles = DWT_CYCCNT - start;
+    uint64_t elapsed = bk_aon_rtc_get_us() - start_us;
+    unsigned mhz = elapsed ? (unsigned)(cycles / elapsed) : 0;
+    TPH_LOGI("DWT_CLOCK vote=%d cycles=%u elapsed_us=%u approx_mhz=%u\r\n",
+             vote, cycles, (unsigned)elapsed, mhz);
+    if (cycles < 4800000u || mhz < 456 || mhz > 504) {
+        TPH_LOGE("DWT_END clock_check_failed\r\n");
+        return;
+    }
+    GPIO_UP(PIN_VL_ENABLE);
+    rtos_delay_milliseconds(20);
+    bench_ready = true;
+    const char *names[] = {"blank", "sparse", "full"};
+    for (unsigned p = 0; p < 3; ++p) {
+        TphTestColumn_t col;
+        memset(&col, p == 2 ? 0xff : 0, sizeof(col));
+        if (p == 1) {
+            col.c_data[0] = 1;
+            col.m_data[12] = 0x10;
+            col.y_data[24] = 0x80;
+        }
+        for (unsigned m = 0; m < 2; ++m) {
+            mask_irqs = m;
+            unsigned min = ~0u, max = 0, late = 0, low_min = ~0u, low_max = 0, short_low = 0;
+            unsigned worst_s = 0, worst_addr = 0;
+            for (unsigned n = 0; n < TEST_COLUMNS; ++n) {
+                tph_fire_one_column(&col);
+                if (counter_failed) goto cleanup;
+                for (unsigned i = 0; i < 100; ++i) {
+                    unsigned low = rises[i] - falls[i];
+                    if (low < low_min) low_min = low;
+                    if (low > low_max) low_max = low;
+                    if (low < 183) ++short_low;
+                    if (i < 4) continue;
+                    unsigned delta = falls[i] - falls[i-4];
+                    if (delta < min) min = delta;
+                    if (delta > max) {
+                        max = delta;
+                        worst_s = i%4 + 1;
+                        worst_addr = i/4;
+                    }
+                    if (delta > 1056) ++late;
+                }
+                rtos_delay_milliseconds(2);
+            }
+            TPH_LOGI("DWT_RESULT pattern=%s masked=%u intervals=%u min=%u max=%u over1056=%u worst_S=%u addr_idx=%u low_min=%u low_max=%u under183=%u\r\n",
+                     names[p], m, TEST_COLUMNS*96, min, max, late, worst_s, worst_addr, low_min, low_max, short_low);
+        }
+    }
+cleanup:
+    bench_ready = false;
+    GPIO_DOWN(PIN_TPH_CE);
+    for (unsigned i = 0; i < 4; ++i) GPIO_DOWN(s_pins[i]);
+    for (unsigned i = 0; i < 6; ++i) GPIO_DOWN(d_pins[i]);
+    for (unsigned i = 0; i < 7; ++i) GPIO_DOWN(a_pins[i]);
+    GPIO_DOWN(PIN_VL_ENABLE);
+    TPH_LOGI("DWT_END status=%s\r\n", counter_failed ? "counter_timeout" : "complete");
+}
 
 enum {
     OFFSET_TEST_COLUMNS = 1180,
