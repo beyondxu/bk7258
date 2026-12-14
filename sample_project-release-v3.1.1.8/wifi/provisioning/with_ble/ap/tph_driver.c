@@ -1163,26 +1163,12 @@ static unsigned heart_pixel_phase(unsigned x, unsigned paper_row, bool four_phas
     return ((tile >> ((x / 2) % 4)) ^ x) & 1u;
 }
 
-static unsigned heart_cyan_phase(unsigned x, unsigned paper_row)
-{
-    if (paper_row < (HEART_INTERLACE_PHASES - 1) * HEART_INTERLACE_SHIFT_ROWS) {
-        return heart_pixel_phase(x, paper_row, false);
-    }
-
-    // With odd row shifts, phase parity matching the paper row selects D1.
-    // Each eight-column group gives two D1 nozzles three slots each and two D2 nozzles one each.
-    const unsigned position = (x + heart_pixel_group_hash(x / 8, paper_row)) % 8;
-    const unsigned d1_parity = paper_row % 2;
-    const unsigned parity = position < 6 ? d1_parity : (d1_parity ^ 1u);
-    return parity + 2 * (position % 2);
-}
-
 enum {
     HEART_MY_PHASES = 2 * HEART_INTERLACE_PHASES,
     HEART_MY_EXTRA_ROWS = 19,
 };
 
-// Keep the original four cyan positions. Insert a second M/Y sweep 19 rows
+// Keep the original four positions. Insert a second sweep 19 rows
 // later so the two sets of physical nozzle rows use different addresses.
 static unsigned heart_scan_shift(unsigned phase, bool eight_pass)
 {
@@ -1202,6 +1188,21 @@ static unsigned heart_my_phase(unsigned x, unsigned paper_row)
     return (x + rotation) % available;
 }
 
+static unsigned heart_cyan_phase(unsigned x, unsigned paper_row)
+{
+    if (paper_row < heart_scan_shift(HEART_MY_PHASES - 1, true)) {
+        return heart_my_phase(x, paper_row);
+    }
+
+    // Adjacent sweeps in each pair differ by 19 rows, so they use opposite
+    // data lines. Give each pair three D1 slots and one D2 slot per 16 columns.
+    const unsigned pos = (x + heart_pixel_group_hash(x / 16, paper_row)) % 16;
+    const unsigned base = 2 * (pos % 4);
+    const unsigned cyan_pair = pos < 12 ? 0u : 1u;
+    const unsigned first_pair = (paper_row - heart_scan_shift(base, true)) & 1u;
+    return base + (cyan_pair ^ first_pair);
+}
+
 static bool heart_interlace_pixel(const uint8_t *image, int x, unsigned paper_row,
                                   int src_y, unsigned phase)
 {
@@ -1209,7 +1210,7 @@ static bool heart_interlace_pixel(const uint8_t *image, int x, unsigned paper_ro
         return false;
     }
     const unsigned pixel_phase = image == g_icon_cyan
-        ? 2 * heart_cyan_phase((unsigned)x, paper_row)
+        ? heart_cyan_phase((unsigned)x, paper_row)
         : heart_my_phase((unsigned)x, paper_row);
     if (pixel_phase != phase) {
         return false;
@@ -1388,9 +1389,9 @@ static void print_heart_interlace_job(IconPrintJob job)
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS);
     } else {
-        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=%u scans_per_band=%u magenta_phases=8 yellow_phases=8 extra_rows=%u cyan_d1_weight=6/8 cyan_weight_start_row=%u cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
+        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=%u scans_per_band=%u magenta_phases=8 yellow_phases=8 extra_rows=%u cyan_phases=8 cyan_d1_weight=12/16 cyan_weight_start_row=%u cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_MY_PHASES, (unsigned)HEART_MY_EXTRA_ROWS,
-                         (unsigned)((HEART_INTERLACE_PHASES - 1) * HEART_INTERLACE_SHIFT_ROWS),
+                         heart_scan_shift(HEART_MY_PHASES - 1, true),
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_FEED_FAULT_CONFIRM_US,
                          heart_domain_delay_columns(0), heart_domain_delay_columns(1),
                          heart_domain_delay_columns(2), heart_domain_delay_columns(3),
