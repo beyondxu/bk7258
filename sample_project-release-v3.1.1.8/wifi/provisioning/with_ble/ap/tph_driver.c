@@ -836,6 +836,17 @@ void build_real_icon_image(void) {
             
             bool is_heart = ((val_a3 - val_b3) <= 0.0);
 
+            // Paired controls in the background, outside the heart silhouette.
+            int edge = x < 64 ? x : 127 - x;
+            if (!is_heart && y >= 18 && y < 114 && edge >= 6 && edge < 17) {
+                if (edge < 11) {
+                    g_icon_magenta[byte_idx] |= bit_mask;
+                } else if (edge >= 12) {
+                    g_icon_yellow[byte_idx] |= bit_mask;
+                }
+                continue;
+            }
+
             if (is_border) {
                 // 外框打印黑色
                 g_icon_cyan[byte_idx] |= bit_mask;
@@ -1209,9 +1220,17 @@ static bool heart_interlace_pixel(const uint8_t *image, int x, unsigned paper_ro
     if (x < 0 || x >= HEART_IMAGE_COLUMNS) {
         return false;
     }
-    const unsigned pixel_phase = image == g_icon_cyan
+    unsigned pixel_phase = image == g_icon_cyan
         ? heart_cyan_phase((unsigned)x, paper_row)
         : heart_my_phase((unsigned)x, paper_row);
+    // Only the right half of the heart rotates M to the next sweep.
+    // Wait for full overlap so every target row is reachable.
+    if (image == g_icon_magenta && x >= HEART_IMAGE_COLUMNS / 2 &&
+        paper_row >= heart_scan_shift(HEART_MY_PHASES - 1, true) &&
+        src_y < 124 && get_icon_pixel(g_icon_yellow, x * SRC_IMG_WIDTH / HEART_IMAGE_COLUMNS, src_y) &&
+        x * SRC_IMG_WIDTH / HEART_IMAGE_COLUMNS < 124) {
+        pixel_phase = (pixel_phase + 1) % HEART_MY_PHASES;
+    }
     if (pixel_phase != phase) {
         return false;
     }
@@ -1389,7 +1408,7 @@ static void print_heart_interlace_job(IconPrintJob job)
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS);
     } else {
-        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=%u scans_per_band=%u magenta_phases=8 yellow_phases=8 extra_rows=%u cyan_phases=8 cyan_d1_weight=12/16 cyan_weight_start_row=%u cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
+        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y my_ab=REF,M_NEXT controls=M,Y,Y,M bands=%u scans_per_band=%u magenta_phases=8 yellow_phases=8 extra_rows=%u cyan_phases=8 cyan_d1_weight=12/16 cyan_weight_start_row=%u cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_MY_PHASES, (unsigned)HEART_MY_EXTRA_ROWS,
                          heart_scan_shift(HEART_MY_PHASES - 1, true),
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_FEED_FAULT_CONFIRM_US,
