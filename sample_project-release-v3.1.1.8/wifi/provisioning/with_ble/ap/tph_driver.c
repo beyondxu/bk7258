@@ -1177,14 +1177,40 @@ static unsigned heart_cyan_phase(unsigned x, unsigned paper_row)
     return parity + 2 * (position % 2);
 }
 
+enum {
+    HEART_MY_PHASES = 2 * HEART_INTERLACE_PHASES,
+    HEART_MY_EXTRA_ROWS = 19,
+};
+
+// Keep the original four cyan positions. Insert a second M/Y sweep 19 rows
+// later so the two sets of physical nozzle rows use different addresses.
+static unsigned heart_scan_shift(unsigned phase, bool eight_pass)
+{
+    if (!eight_pass) {
+        return phase * HEART_INTERLACE_SHIFT_ROWS;
+    }
+    return (phase / 2) * HEART_INTERLACE_SHIFT_ROWS + (phase % 2) * HEART_MY_EXTRA_ROWS;
+}
+
+static unsigned heart_my_phase(unsigned x, unsigned paper_row)
+{
+    unsigned available = HEART_MY_PHASES;
+    while (heart_scan_shift(available - 1, true) > paper_row) {
+        --available;
+    }
+    const unsigned rotation = heart_pixel_group_hash(x / available, paper_row) % available;
+    return (x + rotation) % available;
+}
+
 static bool heart_interlace_pixel(const uint8_t *image, int x, unsigned paper_row,
                                   int src_y, unsigned phase)
 {
     if (x < 0 || x >= HEART_IMAGE_COLUMNS) {
         return false;
     }
-    const unsigned pixel_phase = image == g_icon_cyan ? heart_cyan_phase((unsigned)x, paper_row) :
-                                                           heart_pixel_phase((unsigned)x, paper_row, true);
+    const unsigned pixel_phase = image == g_icon_cyan
+        ? 2 * heart_cyan_phase((unsigned)x, paper_row)
+        : heart_my_phase((unsigned)x, paper_row);
     if (pixel_phase != phase) {
         return false;
     }
@@ -1239,9 +1265,11 @@ static void render_heart_interlace_column(uint32_t scan, uint32_t column, TphTes
                                           HeartInterlacePixel pixel)
 {
     memset(data, 0, sizeof(*data));
-    const unsigned phase = scan % HEART_INTERLACE_PHASES;
-    const unsigned band = scan / HEART_INTERLACE_PHASES;
-    const unsigned shift = phase * HEART_INTERLACE_SHIFT_ROWS;
+    const bool eight_pass = pixel == heart_interlace_pixel;
+    const unsigned phases = eight_pass ? HEART_MY_PHASES : HEART_INTERLACE_PHASES;
+    const unsigned phase = scan % phases;
+    const unsigned band = scan / phases;
+    const unsigned shift = heart_scan_shift(phase, eight_pass);
 
     // The shifted scan also covers the leading rows of the next band.
     const unsigned first_paper_row = band * 200 + shift;
@@ -1360,8 +1388,8 @@ static void print_heart_interlace_job(IconPrintJob job)
                          (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS);
     } else {
-        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=%u scans_per_band=%u magenta_phases=4 yellow_phases=4 cyan_d1_weight=6/8 cyan_weight_start_row=%u cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
-                         (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_INTERLACE_PHASES,
+        PHOTO_ARRAY_LOGI("HEART_INTERLACE heart=M+Y bands=%u scans_per_band=%u magenta_phases=8 yellow_phases=8 extra_rows=%u cyan_d1_weight=6/8 cyan_weight_start_row=%u cross_band=1 shift_rows=%u fault_confirm_us=%u x_direction=reverse x_domain_cols=%u,%u,%u,%u,%u,%u\r\n",
+                         (unsigned)HEART_INTERLACE_BANDS, (unsigned)HEART_MY_PHASES, (unsigned)HEART_MY_EXTRA_ROWS,
                          (unsigned)((HEART_INTERLACE_PHASES - 1) * HEART_INTERLACE_SHIFT_ROWS),
                          (unsigned)HEART_INTERLACE_SHIFT_ROWS, (unsigned)HEART_FEED_FAULT_CONFIRM_US,
                          heart_domain_delay_columns(0), heart_domain_delay_columns(1),
@@ -1376,15 +1404,17 @@ static void print_heart_interlace_job(IconPrintJob job)
 
     bool feed_ok = true;
     unsigned prior_half_steps = 0;
-    const unsigned scan_stride = nozzle_map ? HEART_INTERLACE_PHASES : 1;
+    const bool eight_pass = job == ICON_JOB_HEART;
+    const unsigned phases = eight_pass ? HEART_MY_PHASES : HEART_INTERLACE_PHASES;
+    const unsigned scan_stride = nozzle_map ? phases : 1;
     const unsigned bands = nozzle_map ? CYAN_DATA_PATH_AB_PANELS : HEART_INTERLACE_BANDS;
-    for (unsigned scan = 0; scan < bands * HEART_INTERLACE_PHASES; scan += scan_stride) {
-        const unsigned band = scan / HEART_INTERLACE_PHASES;
-        const unsigned phase = scan % HEART_INTERLACE_PHASES;
+    for (unsigned scan = 0; scan < bands * phases; scan += scan_stride) {
+        const unsigned band = scan / phases;
+        const unsigned phase = scan % phases;
         const unsigned next_scan = scan + scan_stride;
         const unsigned band_pitch = nozzle_map ? CYAN_DATA_PATH_AB_FEED_ROWS : 200;
-        const unsigned next_row = (next_scan / HEART_INTERLACE_PHASES) * band_pitch +
-                                  (next_scan % HEART_INTERLACE_PHASES) * HEART_INTERLACE_SHIFT_ROWS;
+        const unsigned next_row = (next_scan / phases) * band_pitch +
+                                  heart_scan_shift(next_scan % phases, eight_pass);
         const unsigned next_half_steps = heart_feed_position(next_row);
         if (scan != 0) {
             enable_icon_heater_after_feed();
