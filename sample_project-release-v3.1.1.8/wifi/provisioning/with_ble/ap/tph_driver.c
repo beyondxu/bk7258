@@ -1923,7 +1923,7 @@ __attribute__((section(".itcm"), noinline)) void tph_fire_one_column(const TphTe
         WAVE_WRITE(PIN_TPH_A3,w->a[2]); WAVE_WRITE(PIN_TPH_A4,w->a[3]);
         WAVE_WRITE(PIN_TPH_A5,w->a[4]); WAVE_WRITE(PIN_TPH_A6,w->a[5]);
         WAVE_WRITE(PIN_TPH_A7,w->a[6]);
-        if (!a) GPIO_UP(PIN_TPH_CE);
+        if (!a) GPIO_DOWN(PIN_TPH_CE);
         WAVE_SECTION(0, PIN_TPH_S1);
         WAVE_SECTION(1, PIN_TPH_S2);
         WAVE_SECTION(2, PIN_TPH_S3);
@@ -1941,6 +1941,65 @@ finish:
 #undef WAVE_WRITE
 #undef WAVE_SECTION
 
+// Unrolled writes with CE held low. All cases include the same start/end
+// fences and counter reads. S-only and S+A2 are throughput probes only.
+#define COST_FENCE() __asm volatile("dsb" ::: "memory")
+#define COST_DATA() do { \
+    GPIO_DOWN(PIN_TPH_D1); GPIO_DOWN(PIN_TPH_D2); GPIO_DOWN(PIN_TPH_D3); \
+    GPIO_DOWN(PIN_TPH_D4); GPIO_DOWN(PIN_TPH_D5); GPIO_DOWN(PIN_TPH_D6); \
+} while (0)
+#define COST_S(pin, data, fence) do { \
+    if (data) COST_DATA(); \
+    GPIO_DOWN(pin); if (fence) COST_FENCE(); \
+    GPIO_UP(pin); if (fence) COST_FENCE(); \
+} while (0)
+#define COST_GROUP(data, fence) do { \
+    COST_S(PIN_TPH_S1,data,fence); COST_S(PIN_TPH_S2,data,fence); \
+    COST_S(PIN_TPH_S3,data,fence); COST_S(PIN_TPH_S4,data,fence); \
+} while (0)
+#define COST_ADDR() do { \
+    GPIO_DOWN(PIN_TPH_A1); GPIO_DOWN(PIN_TPH_A2); GPIO_DOWN(PIN_TPH_A3); \
+    GPIO_DOWN(PIN_TPH_A4); GPIO_DOWN(PIN_TPH_A5); GPIO_DOWN(PIN_TPH_A6); \
+    GPIO_DOWN(PIN_TPH_A7); \
+} while (0)
+static volatile uint32_t cost_ram[39];
+#define COST_CASE(name, body) \
+static __attribute__((section(".itcm"),noinline)) uint32_t cost_##name(void) { \
+    COST_FENCE(); uint32_t t = DWT_CYCCNT; \
+    body; COST_FENCE(); return DWT_CYCCNT - t; \
+}
+COST_CASE(empty, (void)0)
+COST_CASE(ram39, for (unsigned i=0; i<39; ++i) cost_ram[i] = 0)
+COST_CASE(s8, COST_GROUP(0,0))
+COST_CASE(sa10, GPIO_DOWN(PIN_TPH_A1); GPIO_DOWN(PIN_TPH_A2); COST_GROUP(0,0))
+COST_CASE(all39, COST_ADDR(); COST_GROUP(1,0))
+COST_CASE(fenced39, COST_ADDR(); COST_GROUP(1,1))
+
+static void measure_gpio_cost(void)
+{
+    static const struct { const char *name; uint32_t (*run)(void); } cases[] = {
+        {"empty",cost_empty}, {"ram39_loop",cost_ram39}, {"s8",cost_s8},
+        {"sa10",cost_sa10}, {"all39",cost_all39}, {"fenced39",cost_fenced39}
+    };
+    GPIO_DOWN(PIN_TPH_CE);
+    for (unsigned k = 0; k < sizeof(cases)/sizeof(cases[0]); ++k) {
+        unsigned min = ~0u, max = 0, sum = 0, late = 0;
+        for (unsigned n = 0; n < 128; ++n) {
+            uint32_t saved;
+            __asm volatile("mrs %0, primask\n cpsid i" : "=r"(saved) :: "memory");
+            unsigned dt = cases[k].run();
+            __asm volatile("msr primask, %0" :: "r"(saved) : "memory");
+            if (dt < min) min = dt;
+            if (dt > max) max = dt;
+            sum += dt;
+            if (dt > 1056) ++late;
+        }
+        TPH_LOGI("GPIO_COST case=%s n=128 min=%u avg=%u max=%u over1056=%u\r\n",
+                 cases[k].name, min, sum/128, max, late);
+        rtos_delay_milliseconds(5);
+    }
+}
+
 void tph_dwt_bench(void)
 {
     bk_motor_gpio_config_init();
@@ -1948,7 +2007,7 @@ void tph_dwt_bench(void)
     tph_gpio_init();
     GPIO_DOWN(PIN_TPH_ENABLE);
     GPIO_DOWN(PIN_VDD15V_EN);
-    TPH_LOGI("DWT_BENCH_V1 heat=off boost=off motion=off slot=252 target=1008 units=cycles\r\n");
+    TPH_LOGI("DWT_BENCH_V2 CE=off heat=off boost=off motion=off slot=252 target=1008 units=cycles\r\n");
     // AP frequency voting goes through the mailbox. Check actual active
     // cycle rate against an independent clock instead of the AP vote cache.
     int vote = bk_pm_module_vote_cpu_freq(PM_DEV_ID_DEFAULT, PM_CPU_FRQ_480M);
@@ -1967,6 +2026,7 @@ void tph_dwt_bench(void)
     }
     GPIO_UP(PIN_VL_ENABLE);
     rtos_delay_milliseconds(20);
+    measure_gpio_cost();
     bench_ready = true;
     const char *names[] = {"blank", "sparse", "full"};
     for (unsigned p = 0; p < 3; ++p) {
