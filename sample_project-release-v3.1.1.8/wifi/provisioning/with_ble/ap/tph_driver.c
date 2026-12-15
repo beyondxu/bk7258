@@ -1762,7 +1762,7 @@ static __IRAM_SEC void tph_fire_column_with_address_timing(const TphTestColumn_t
 }
 
 // Bench build only. Never enable the boost or heater in this test.
-enum { SLOT_CYCLES = 252, LOW_CYCLES = 184, TEST_COLUMNS = 64 };
+enum { SLOT_CYCLES = 252, LOW_CYCLES = 184 };
 typedef struct {
     uint32_t a[7], data[4][6];
 } ScopeAddress;
@@ -1852,92 +1852,248 @@ finish:
     __asm volatile("dsb\n msr primask, %0" :: "r"(saved) : "memory");
 }
 #undef WAVE_WAIT
-#undef WAVE_WRITE
-#undef WAVE_SECTION
+// One entry per scan, carriage column and (section,address).
+// A change of row parity moves the carriage column by at most one.
+// Three recursive displacements plus the initial move need +/-4 columns.
+enum { BASE = 48, SCANS = 53, REACH = 4, WINDOW = 9, GROUPS = 100 };
+typedef struct {
+    uint8_t used[SCANS][GROUPS]; // 0 empty, 1..6 domain, 7 reserved
+    uint8_t pending[BASE][GROUPS];
+} AbColumn;
+static AbColumn ring[WINDOW];
+static int origin[SCANS], physical[GROUPS][2];
+static unsigned requested, placed, conflicts, unresolved, extra, multi;
 
-// Columns 0..63 exercise every 6-bit input. Every section at every
-// address receives the same mask so the original overwrite model is testable.
-static void fill_mask(TphTestColumn_t *col, unsigned mask)
+static int group_of(int row)
 {
-    uint8_t *plane[] = {col->c_data, col->m_data, col->y_data};
-    for (unsigned c = 0; c < 3; ++c)
-        memset(plane[c], ((mask >> (2*c)) & 3u) * 0x55u, 25);
+    unsigned slot = map_row_slot[row];
+    return (slot % 4)*25 + slot/4;
+}
+
+static bool relocate(int x, int y, int color, int depth, int avoid)
+{
+    // Try free groups first, then displace a previously assigned dot.
+    for (int displace = 0; displace <= (depth > 0); ++displace) {
+        for (int scan = BASE-1; scan >= 0; --scan) {
+            int row = y-origin[scan];
+            if (row < 0 || row >= 200 || scan == avoid) continue;
+            int group = group_of(row), d = 2*color + map_row_pair_bit[row];
+            int col = x + (int)heart_domain_delay_columns(d);
+            uint8_t *cell = &ring[col%WINDOW].used[scan][group];
+            int old = *cell - 1;
+            if (old < 0) {
+                *cell = d+1;
+                return true;
+            }
+            if (!displace || old == 6) continue;
+            *cell = 7;
+            if (relocate(col-(int)heart_domain_delay_columns(old),
+                         origin[scan]+physical[group][old%2], old/2, depth-1, scan)) {
+                *cell = d+1;
+                return true;
+            }
+            *cell = old+1;
+        }
+    }
+    return false;
+}
+
+static void plan_column(int col)
+{
+    AbColumn *buf = &ring[col%WINDOW];
+    for (int s = 0; s < BASE; ++s) {
+        for (int g = 0; g < GROUPS; ++g) {
+            unsigned mask = buf->pending[s][g];
+            if (!mask) continue;
+            for (int d = 0; d < 6; ++d) {
+                if (!(mask & (1u<<d))) continue;
+                int x = col-(int)heart_domain_delay_columns(d);
+                int y = origin[s]+physical[g][d%2];
+                if (relocate(x,y,d/2,3,-1)) continue;
+                // Extra sweeps take place before the first feed, at origin 0.
+                if (y < 200) {
+                    int alt = 2*(d/2)+map_row_pair_bit[y];
+                    int xx = x+(int)heart_domain_delay_columns(alt);
+                    int t = BASE;
+                    for (; t < SCANS; ++t) {
+                        uint8_t *cell = &ring[xx%WINDOW].used[t][group_of(y)];
+                        if (!*cell) { *cell = alt+1; break; }
+                    }
+                    if (t < SCANS) continue;
+                }
+                ++unresolved;
+            }
+        }
+    }
 }
 
 typedef struct {
-    unsigned sum[4], low_sum[4], worst_gap, worst_low_gap, worst_col;
-} AddrStats;
-static AddrStats stats[25];
+    unsigned cols, active, min_low, max_low, over, intervals, max_dt;
+    unsigned low_count[4], dt_count[4], max_gap, all_four;
+    uint64_t low_total[4], dt_total[4];
+} AbStats;
+static AbStats ab[2];
 
-static void compare_latches(bool masked, bool sweep_masks)
+// Keep CE low. Reproduce the old active-bit D/S sequence and address
+// pause only. No software timing result here measures deposited energy.
+static __attribute__((section(".itcm"),noinline)) void replay_serial(void)
 {
-    TphTestColumn_t col;
-    mask_irqs = masked;
-    memset(stats, 0, sizeof(stats));
-    unsigned bad = 0, wrong = 0, over = 0, under = 0, count = 0;
-    unsigned min_dt = ~0u, max_dt = 0, old_extra = 0;
-    const char *pattern = sweep_masks ? "masks" : "full";
-    for (unsigned n = 0; n < TEST_COLUMNS; ++n) {
-        unsigned mask = sweep_masks ? n : 63u;
-        fill_mask(&col, mask);
-        tph_fire_one_column(&col);
-        if (counter_failed) return;
-        // All logging, mask checks and statistics run outside the timed burst.
-        for (unsigned i = 0; i < 104; ++i) {
-            unsigned seen = 0;
-            for (unsigned d = 0; d < 6; ++d)
-                seen |= (wave[i/4].data[i%4][d] >> 1) << d;
-            if (seen != (i < 100 ? mask : 0u)) ++wrong;
-            if (strobes[i] != 1) ++bad;
-            if (i < 100 && seen) old_extra += __builtin_popcount(seen) - 1;
-        }
-        if (bad || wrong) break;
-        for (unsigned a = 0; a < 25; ++a) {
-            AddrStats *r = &stats[a];
-            unsigned lo = ~0u, hi = 0, llo = ~0u, lhi = 0;
-            for (unsigned k = 0; k < 4; ++k) {
-                unsigned i = 4*a+k;
-                unsigned dt = falls[i+4] - falls[i];
-                unsigned low = rises[i] - falls[i];
-                r->sum[k] += dt;
-                r->low_sum[k] += low;
-                if (dt < lo) lo = dt;
-                if (dt > hi) hi = dt;
-                if (low < llo) llo = low;
-                if (low > lhi) lhi = low;
-                if (dt > 1056) ++over;
-                if (low < 183) ++under;
-                ++count;
-            }
-            if (hi - lo > r->worst_gap) {
-                r->worst_gap = hi - lo;
-                r->worst_col = n;
-            }
-            if (lhi - llo > r->worst_low_gap) r->worst_low_gap = lhi - llo;
-            if (lo < min_dt) min_dt = lo;
-            if (hi > max_dt) max_dt = hi;
-        }
-        rtos_delay_milliseconds(2);
-    }
-    TPH_LOGI("LATCH_CHECK pattern=%s masked=%u bad_strobes=%u wrong_masks=%u old_extra_model=%u\r\n",
-             pattern, (unsigned)masked, bad, wrong, old_extra);
-    if (bad || wrong) { latch_failed = true; return; }
-    unsigned worst = 0;
+    GPIO_DOWN(PIN_TPH_CE);
     for (unsigned a = 0; a < 25; ++a) {
-        AddrStats *r = &stats[a];
-        if (r->worst_gap > stats[worst].worst_gap) worst = a;
-        if (!sweep_masks && masked) {
-            TPH_LOGI("LATCH_ADDR idx=%u A=%02x mean_S1234=%u,%u,%u,%u low_S1234=%u,%u,%u,%u gap_max=%u low_gap_max=%u col=%u\r\n",
-                     a, (unsigned)TPH_ADDR_TABLE[a], r->sum[0]/TEST_COLUMNS, r->sum[1]/TEST_COLUMNS,
-                     r->sum[2]/TEST_COLUMNS, r->sum[3]/TEST_COLUMNS, r->low_sum[0]/TEST_COLUMNS,
-                     r->low_sum[1]/TEST_COLUMNS, r->low_sum[2]/TEST_COLUMNS, r->low_sum[3]/TEST_COLUMNS,
-                     r->worst_gap, r->worst_low_gap, r->worst_col);
+        for (unsigned b = 0; b < 7; ++b)
+            WAVE_WRITE(a_pins[b], wave[a].a[b]);
+        for (unsigned k = 0; k < 4; ++k) {
+            for (unsigned d = 0; d < 6; ++d) {
+                if (!wave[a].data[k][d]) { GPIO_DOWN(d_pins[d]); continue; }
+                GPIO_UP(d_pins[d]);
+                GPIO_DOWN(s_pins[k]);
+                __asm volatile("dsb" ::: "memory");
+                falls[4*a+k] = DWT_CYCCNT;
+                ++strobes[4*a+k];
+                print_delay_us(2);
+                GPIO_DOWN(d_pins[d]);
+                print_delay_us(1);
+                GPIO_UP(s_pins[k]);
+                __asm volatile("dsb" ::: "memory");
+                rises[4*a+k] = DWT_CYCCNT;
+            }
         }
+        print_delay_us(20);
     }
-    TPH_LOGI("LATCH_TIME pattern=%s masked=%u n=%u min=%u max=%u over1056=%u under183=%u worst_idx=%u gap_max=%u\r\n",
-             pattern, (unsigned)masked, count, min_dt, max_dt, over, under, worst, stats[worst].worst_gap);
 }
 
+static void probe(unsigned mode, const TphTestColumn_t *col)
+{
+    AbStats *r = &ab[mode];
+    ++r->cols;
+    if (!mode) {
+        tph_fire_one_column(col);
+        if (counter_failed) return;
+    } else {
+        prepare_wave(col);
+        for (unsigned i=0; i<104; ++i) strobes[i]=0;
+        replay_serial();
+    }
+    for (unsigned i=0; i<100; ++i) {
+        unsigned bits = 0;
+        for (unsigned d=0; d<6; ++d) bits += wave[i/4].data[i%4][d] != 0;
+        if (strobes[i] != (mode ? bits : 1u) || (mode && bits>1)) latch_failed=true;
+        if (!bits) continue;
+        ++r->active;
+        unsigned low = rises[i]-falls[i];
+        r->low_total[i%4] += low;
+        ++r->low_count[i%4];
+        if (low < r->min_low) r->min_low=low;
+        if (low > r->max_low) r->max_low=low;
+        // Only count actual adjacent updates. B skips empty groups.
+        if (i<96 && strobes[i+4]) {
+            unsigned dt = falls[i+4]-falls[i];
+            r->dt_total[i%4] += dt;
+            ++r->dt_count[i%4];
+            ++r->intervals;
+            if (dt>1056) ++r->over;
+            if (dt>r->max_dt) r->max_dt=dt;
+        }
+    }
+    // Include only complete quartets with adjacent updates on all four S lines.
+    for (unsigned i=0; i<96; i+=4) {
+        unsigned lo=~0u, hi=0, k=0;
+        for (; k<4; ++k) {
+            if (!strobes[i+k] || !strobes[i+k+4]) break;
+            unsigned dt=falls[i+k+4]-falls[i+k];
+            if (dt<lo) lo=dt;
+            if (dt>hi) hi=dt;
+        }
+        if (k==4) {
+            ++r->all_four;
+            if (hi-lo>r->max_gap) r->max_gap=hi-lo;
+        }
+    }
+}
+
+static void load_a(int col)
+{
+    AbColumn *buf = &ring[col%WINDOW];
+    memset(buf,0,sizeof(*buf));
+    for (int s=0; s<BASE; ++s) {
+        TphTestColumn_t data;
+        render_interlaced_heart_column(s,col,&data);
+        for (int g=0; g<GROUPS; ++g) {
+            int shift = 2*(g%4), j = g/4;
+            unsigned mask = ((data.c_data[j]>>shift)&3u) |
+                            (((data.m_data[j]>>shift)&3u)<<2) |
+                            (((data.y_data[j]>>shift)&3u)<<4);
+            if (!mask) continue;
+            unsigned d = __builtin_ctz(mask);
+            buf->used[s][g] = d+1;
+            buf->pending[s][g] = mask & (mask-1);
+            unsigned more = __builtin_popcount(mask)-1;
+            multi += more != 0;
+            conflicts += more;
+            requested += more+1;
+        }
+        if (col%32==16) probe(0,&data);
+    }
+}
+
+static void emit_b(int col)
+{
+    for (int t=0; t<SCANS; ++t) {
+        int s = (t+BASE)%SCANS;
+        TphTestColumn_t data = {0};
+        uint8_t *planes[] = {data.c_data,data.m_data,data.y_data};
+        for (int g=0; g<GROUPS; ++g) {
+            int d = ring[col%WINDOW].used[s][g]-1;
+            if (d<0) continue;
+            if (d>=6) { latch_failed=true; return; }
+            planes[d/2][g/4] |= 1u<<(2*(g%4)+d%2);
+            ++placed;
+            extra += s>=BASE;
+        }
+        if (col%32==16) probe(1,&data);
+    }
+}
+
+static void heart_ab(void)
+{
+    build_real_icon_image();
+    for (unsigned d=0; d<6; d+=2)
+        if (heart_domain_delay_columns(d)!=heart_domain_delay_columns(d+1)+1) {
+            latch_failed=true;
+            return;
+        }
+    requested=placed=conflicts=unresolved=extra=multi=0;
+    memset(ab,0,sizeof(ab));
+    ab[0].min_low=ab[1].min_low=~0u;
+    for (int s=0; s<BASE; ++s) origin[s]=s/8*200+heart_scan_shift(s%8,true);
+    for (int n=0; n<200; ++n) physical[group_of(n)][map_row_pair_bit[n]]=n;
+    mask_irqs=false;
+    for (int i=0; i<HEART_SCAN_COLUMNS+2*REACH; ++i) {
+        if (i<HEART_SCAN_COLUMNS) load_a(i);
+        if (i>=REACH && i<HEART_SCAN_COLUMNS+REACH) plan_column(i-REACH);
+        if (i>=2*REACH) emit_b(i-2*REACH);
+        if (counter_failed || latch_failed) return;
+        rtos_delay_milliseconds(1);
+    }
+    TPH_LOGI("AB_MAP A=%u B=%u multi_A=%u reassign=%u extra=%u unresolved=%u\r\n",
+             requested,placed,multi,conflicts,extra,unresolved);
+    if (unresolved || requested!=placed || requested!=1894339u) latch_failed=true;
+    for (unsigned mode=0; mode<2; ++mode) {
+        AbStats *r=&ab[mode];
+        unsigned low[4], dt[4];
+        for (int k=0; k<4; ++k) {
+            low[k]=r->low_count[k] ? (unsigned)(r->low_total[k]/r->low_count[k]) : 0;
+            dt[k]=r->dt_count[k] ? (unsigned)(r->dt_total[k]/r->dt_count[k]) : 0;
+        }
+        TPH_LOGI("AB_S %c mean_low=%u,%u,%u,%u mean_adj=%u,%u,%u,%u quartets=%u max_gap=%u\r\n",
+                 'A'+mode,low[0],low[1],low[2],low[3],dt[0],dt[1],dt[2],dt[3],r->all_four,r->max_gap);
+        TPH_LOGI("AB_TIME %c cols=%u active=%u low_min=%u low_max=%u adjacent=%u over1056=%u max_dt=%u\r\n",
+                 'A'+mode,r->cols,r->active,r->min_low,r->max_low,r->intervals,r->over,r->max_dt);
+    }
+}
+
+#undef WAVE_WRITE
+#undef WAVE_SECTION
 void tph_dwt_bench(void)
 {
     bk_motor_gpio_config_init();
@@ -1945,7 +2101,7 @@ void tph_dwt_bench(void)
     tph_gpio_init();
     GPIO_DOWN(PIN_TPH_ENABLE);
     GPIO_DOWN(PIN_VDD15V_EN);
-    TPH_LOGI("LATCH_BENCH_V3 CE=off heat=off boost=off motion=off slot=252 target=1008 units=cycles\r\n");
+    TPH_LOGI("HEART_AB_V4 sample_stride=32 CE=off heat=off boost=off motion=off slot=252 target=1008 units=cycles\r\n");
     // AP frequency voting goes through the mailbox. Check actual active
     // cycle rate against an independent clock instead of the AP vote cache.
     int vote = bk_pm_module_vote_cpu_freq(PM_DEV_ID_DEFAULT, PM_CPU_FRQ_480M);
@@ -1964,11 +2120,8 @@ void tph_dwt_bench(void)
     }
     GPIO_UP(PIN_VL_ENABLE);
     rtos_delay_milliseconds(20);
-    TPH_LOGI("LATCH_MODE single_strobe=1 tail=zero_address0 units=cycles indirect_only=1\r\n");
     bench_ready = true;
-    compare_latches(true, true);
-    if (!counter_failed && !latch_failed) compare_latches(false, false);
-    if (!counter_failed && !latch_failed) compare_latches(true, false);
+    heart_ab();
     bench_ready = false;
     GPIO_DOWN(PIN_TPH_CE);
     for (unsigned i = 0; i < 4; ++i) GPIO_DOWN(s_pins[i]);
