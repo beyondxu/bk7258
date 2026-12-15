@@ -1753,120 +1753,23 @@ void test_step1_pure_magenta_heart(void) {
 #define BLOCK_LOGI(...) printf("[BLOCK_TEST] " __VA_ARGS__)
 
 // ============================================================================
-// ★ 100% 原厂逐点打火算法 (锁存顺序完全保持原样) ★
-// ============================================================================
+// Bench build: no legacy per-D strobes, even through the icon renderer.
 static __IRAM_SEC void tph_fire_column_with_address_timing(const TphTestColumn_t *col_data,
                                                          TphAddressTiming timing)
 {
-    const bool ce_after_setup = timing == TPH_ADDRESS_CE_AFTER_SETUP;
-    const bool add_setup = timing != TPH_ADDRESS_REF;
-    if (!ce_after_setup) {
-        GPIO_UP(PIN_TPH_CE);
-    }
-
-    for (uint8_t addr = 0; addr < 25; ++addr) {
-        if (!ce_after_setup) {
-            GPIO_UP(PIN_TPH_CE);
-        }
-
-        // A. 建立地址 A1-A7
-        uint8_t addr_val = TPH_ADDR_TABLE[addr];
-        for (int a = 0; a < 7; a++) {
-            if ((addr_val >> a) & 0x01) GPIO_UP(a_pins[a]);
-            else GPIO_DOWN(a_pins[a]);
-        }
-
-        if (add_setup) {
-            print_delay_us(TPH_TEST_ADDRESS_SETUP_US);
-        }
-        if (ce_after_setup) {
-            GPIO_UP(PIN_TPH_CE);
-        }
-
-        // B. 依次对 S1, S2, S3, S4 逐点装载数据
-        for (uint8_t section = 0; section < 4; section++) {
-            
-            uint32_t nozzle_base = (section * 25) + addr;
-
-            uint32_t y_idx_e = 2 * nozzle_base;
-            uint32_t y_idx_o = 2 * nozzle_base + 1;
-            uint32_t m_idx_e = 2 * nozzle_base;
-            uint32_t m_idx_o = 2 * nozzle_base + 1;
-            uint32_t c_idx_e = 2 * nozzle_base;
-            uint32_t c_idx_o = 2 * nozzle_base + 1;
-
-            uint8_t c_e = (col_data->c_data[c_idx_e / 8] >> (c_idx_e % 8)) & 0x01;
-            uint8_t c_o = (col_data->c_data[c_idx_o / 8] >> (c_idx_o % 8)) & 0x01;
-            uint8_t m_e = (col_data->m_data[m_idx_e / 8] >> (m_idx_e % 8)) & 0x01;
-            uint8_t m_o = (col_data->m_data[m_idx_o / 8] >> (m_idx_o % 8)) & 0x01;
-            uint8_t y_e = (col_data->y_data[y_idx_e / 8] >> (y_idx_e % 8)) & 0x01;
-            uint8_t y_o = (col_data->y_data[y_idx_o / 8] >> (y_idx_o % 8)) & 0x01;
-
-            // 原厂锁存顺序：D1 -> D2 -> D3 -> D4 -> D5 -> D6
-            if (c_e) {
-               GPIO_UP(PIN_TPH_D1);
-			 
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
-               GPIO_DOWN(PIN_TPH_D1);     print_delay_us(1);
-               GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D1);
-
-            if (c_o) {
-               GPIO_UP(PIN_TPH_D2);
-			  
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
-               GPIO_DOWN(PIN_TPH_D2);     print_delay_us(1);
-               GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D2);
-
-            if (m_e) {
-               GPIO_UP(PIN_TPH_D3);
-			   
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
-               GPIO_DOWN(PIN_TPH_D3);     print_delay_us(1);
-               GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D3);
-
-            if (m_o) {
-               GPIO_UP(PIN_TPH_D4);
-			  
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
-               GPIO_DOWN(PIN_TPH_D4);     print_delay_us(1);
-               GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D4);
-
-            if (y_e) {
-               GPIO_UP(PIN_TPH_D5);
-			   
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
-               GPIO_DOWN(PIN_TPH_D5);     print_delay_us(1);
-               GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D5);
-
-            if (y_o) {
-               GPIO_UP(PIN_TPH_D6);
-			  
-               GPIO_DOWN(s_pins[section]); print_delay_us(2); 
-               GPIO_DOWN(PIN_TPH_D6);     print_delay_us(1);
-               GPIO_UP(s_pins[section]);
-            } else GPIO_DOWN(PIN_TPH_D6);
-			
-        }
-		GPIO_DOWN(PIN_TPH_CE);
-
-        print_delay_us(20);
-    }
-
-    GPIO_DOWN(PIN_TPH_CE);
+    (void)timing;
+    tph_fire_one_column(col_data);
 }
+
 // Bench build only. Never enable the boost or heater in this test.
 enum { SLOT_CYCLES = 252, LOW_CYCLES = 184, TEST_COLUMNS = 64 };
 typedef struct {
     uint32_t a[7], data[4][6];
 } ScopeAddress;
-static ScopeAddress wave[25];
-static uint32_t falls[100], rises[100];
-static bool bench_ready, mask_irqs, counter_failed;
+static ScopeAddress wave[26];
+static uint32_t falls[104], rises[104];
+static volatile uint8_t strobes[104];
+static bool bench_ready, mask_irqs, counter_failed, latch_failed;
 
 static void prepare_wave(const TphTestColumn_t *col)
 {
@@ -1880,6 +1783,14 @@ static void prepare_wave(const TphTestColumn_t *col)
                 wave[a].data[s][d] = ((planes[d/2][bit/8] >> (bit%8 + d%2)) & 1u) << 1;
         }
     }
+}
+
+// End the last address with a zero-data update at address 0.
+// This is a synthetic boundary, not an observed heater turn-off.
+static void prepare_tail(void)
+{
+    wave[25] = (ScopeAddress){0};
+    memcpy(wave[25].a, wave[0].a, sizeof(wave[0].a));
 }
 
 // Same output register encoding as GPIO_UP/DOWN. Avoid a data-dependent
@@ -1900,6 +1811,7 @@ static void prepare_wave(const TphTestColumn_t *col)
     GPIO_DOWN(pin); \
     __asm volatile("dsb" ::: "memory"); \
     uint32_t t = DWT_CYCCNT; \
+    ++strobes[4*a+k]; \
     falls[4*a+k] = t; \
     WAVE_WAIT(t + LOW_CYCLES); \
     GPIO_UP(pin); \
@@ -1912,18 +1824,20 @@ __attribute__((section(".itcm"), noinline)) void tph_fire_one_column(const TphTe
 {
     if (!bench_ready || !col_data || counter_failed) return;
     prepare_wave(col_data);
+    prepare_tail();
+    for (unsigned i = 0; i < 104; ++i) strobes[i] = 0;
+    GPIO_DOWN(PIN_TPH_CE);
     uint32_t saved;
     __asm volatile("mrs %0, primask" : "=r"(saved) :: "memory");
     if (mask_irqs) __asm volatile("cpsid i" ::: "memory");
     GPIO_UP(PIN_SCOPE_TRIGGER);
     uint32_t deadline = DWT_CYCCNT + SLOT_CYCLES;
-    for (unsigned a = 0; a < 25; ++a) {
+    for (unsigned a = 0; a < 26; ++a) {
         const ScopeAddress *w = &wave[a];
         WAVE_WRITE(PIN_TPH_A1,w->a[0]); WAVE_WRITE(PIN_TPH_A2,w->a[1]);
         WAVE_WRITE(PIN_TPH_A3,w->a[2]); WAVE_WRITE(PIN_TPH_A4,w->a[3]);
         WAVE_WRITE(PIN_TPH_A5,w->a[4]); WAVE_WRITE(PIN_TPH_A6,w->a[5]);
         WAVE_WRITE(PIN_TPH_A7,w->a[6]);
-        if (!a) GPIO_DOWN(PIN_TPH_CE);
         WAVE_SECTION(0, PIN_TPH_S1);
         WAVE_SECTION(1, PIN_TPH_S2);
         WAVE_SECTION(2, PIN_TPH_S3);
@@ -1941,63 +1855,87 @@ finish:
 #undef WAVE_WRITE
 #undef WAVE_SECTION
 
-// Unrolled writes with CE held low. All cases include the same start/end
-// fences and counter reads. S-only and S+A2 are throughput probes only.
-#define COST_FENCE() __asm volatile("dsb" ::: "memory")
-#define COST_DATA() do { \
-    GPIO_DOWN(PIN_TPH_D1); GPIO_DOWN(PIN_TPH_D2); GPIO_DOWN(PIN_TPH_D3); \
-    GPIO_DOWN(PIN_TPH_D4); GPIO_DOWN(PIN_TPH_D5); GPIO_DOWN(PIN_TPH_D6); \
-} while (0)
-#define COST_S(pin, data, fence) do { \
-    if (data) COST_DATA(); \
-    GPIO_DOWN(pin); if (fence) COST_FENCE(); \
-    GPIO_UP(pin); if (fence) COST_FENCE(); \
-} while (0)
-#define COST_GROUP(data, fence) do { \
-    COST_S(PIN_TPH_S1,data,fence); COST_S(PIN_TPH_S2,data,fence); \
-    COST_S(PIN_TPH_S3,data,fence); COST_S(PIN_TPH_S4,data,fence); \
-} while (0)
-#define COST_ADDR() do { \
-    GPIO_DOWN(PIN_TPH_A1); GPIO_DOWN(PIN_TPH_A2); GPIO_DOWN(PIN_TPH_A3); \
-    GPIO_DOWN(PIN_TPH_A4); GPIO_DOWN(PIN_TPH_A5); GPIO_DOWN(PIN_TPH_A6); \
-    GPIO_DOWN(PIN_TPH_A7); \
-} while (0)
-static volatile uint32_t cost_ram[39];
-#define COST_CASE(name, body) \
-static __attribute__((section(".itcm"),noinline)) uint32_t cost_##name(void) { \
-    COST_FENCE(); uint32_t t = DWT_CYCCNT; \
-    body; COST_FENCE(); return DWT_CYCCNT - t; \
-}
-COST_CASE(empty, (void)0)
-COST_CASE(ram39, for (unsigned i=0; i<39; ++i) cost_ram[i] = 0)
-COST_CASE(s8, COST_GROUP(0,0))
-COST_CASE(sa10, GPIO_DOWN(PIN_TPH_A1); GPIO_DOWN(PIN_TPH_A2); COST_GROUP(0,0))
-COST_CASE(all39, COST_ADDR(); COST_GROUP(1,0))
-COST_CASE(fenced39, COST_ADDR(); COST_GROUP(1,1))
-
-static void measure_gpio_cost(void)
+// Columns 0..63 exercise every 6-bit input. Every section at every
+// address receives the same mask so the original overwrite model is testable.
+static void fill_mask(TphTestColumn_t *col, unsigned mask)
 {
-    static const struct { const char *name; uint32_t (*run)(void); } cases[] = {
-        {"empty",cost_empty}, {"ram39_loop",cost_ram39}, {"s8",cost_s8},
-        {"sa10",cost_sa10}, {"all39",cost_all39}, {"fenced39",cost_fenced39}
-    };
-    GPIO_DOWN(PIN_TPH_CE);
-    for (unsigned k = 0; k < sizeof(cases)/sizeof(cases[0]); ++k) {
-        unsigned min = ~0u, max = 0, sum = 0, late = 0;
-        for (unsigned n = 0; n < 128; ++n) {
-            uint32_t saved;
-            __asm volatile("mrs %0, primask\n cpsid i" : "=r"(saved) :: "memory");
-            unsigned dt = cases[k].run();
-            __asm volatile("msr primask, %0" :: "r"(saved) : "memory");
-            if (dt < min) min = dt;
-            if (dt > max) max = dt;
-            sum += dt;
-            if (dt > 1056) ++late;
+    uint8_t *plane[] = {col->c_data, col->m_data, col->y_data};
+    for (unsigned c = 0; c < 3; ++c)
+        memset(plane[c], ((mask >> (2*c)) & 3u) * 0x55u, 25);
+}
+
+typedef struct {
+    unsigned sum[4], low_sum[4], worst_gap, worst_low_gap, worst_col;
+} AddrStats;
+static AddrStats stats[25];
+
+static void compare_latches(bool masked, bool sweep_masks)
+{
+    TphTestColumn_t col;
+    mask_irqs = masked;
+    memset(stats, 0, sizeof(stats));
+    unsigned bad = 0, wrong = 0, over = 0, under = 0, count = 0;
+    unsigned min_dt = ~0u, max_dt = 0, old_extra = 0;
+    const char *pattern = sweep_masks ? "masks" : "full";
+    for (unsigned n = 0; n < TEST_COLUMNS; ++n) {
+        unsigned mask = sweep_masks ? n : 63u;
+        fill_mask(&col, mask);
+        tph_fire_one_column(&col);
+        if (counter_failed) return;
+        // All logging, mask checks and statistics run outside the timed burst.
+        for (unsigned i = 0; i < 104; ++i) {
+            unsigned seen = 0;
+            for (unsigned d = 0; d < 6; ++d)
+                seen |= (wave[i/4].data[i%4][d] >> 1) << d;
+            if (seen != (i < 100 ? mask : 0u)) ++wrong;
+            if (strobes[i] != 1) ++bad;
+            if (i < 100 && seen) old_extra += __builtin_popcount(seen) - 1;
         }
-        TPH_LOGI("GPIO_COST case=%s n=128 min=%u avg=%u max=%u over1056=%u\r\n",
-                 cases[k].name, min, sum/128, max, late);
-        rtos_delay_milliseconds(5);
+        if (bad || wrong) break;
+        for (unsigned a = 0; a < 25; ++a) {
+            AddrStats *r = &stats[a];
+            unsigned lo = ~0u, hi = 0, llo = ~0u, lhi = 0;
+            for (unsigned k = 0; k < 4; ++k) {
+                unsigned i = 4*a+k;
+                unsigned dt = falls[i+4] - falls[i];
+                unsigned low = rises[i] - falls[i];
+                r->sum[k] += dt;
+                r->low_sum[k] += low;
+                if (dt < lo) lo = dt;
+                if (dt > hi) hi = dt;
+                if (low < llo) llo = low;
+                if (low > lhi) lhi = low;
+                if (dt > 1056) ++over;
+                if (low < 183) ++under;
+                ++count;
+            }
+            if (hi - lo > r->worst_gap) {
+                r->worst_gap = hi - lo;
+                r->worst_col = n;
+            }
+            if (lhi - llo > r->worst_low_gap) r->worst_low_gap = lhi - llo;
+            if (lo < min_dt) min_dt = lo;
+            if (hi > max_dt) max_dt = hi;
+        }
+        rtos_delay_milliseconds(2);
     }
+    TPH_LOGI("LATCH_CHECK pattern=%s masked=%u bad_strobes=%u wrong_masks=%u old_extra_model=%u\r\n",
+             pattern, (unsigned)masked, bad, wrong, old_extra);
+    if (bad || wrong) { latch_failed = true; return; }
+    unsigned worst = 0;
+    for (unsigned a = 0; a < 25; ++a) {
+        AddrStats *r = &stats[a];
+        if (r->worst_gap > stats[worst].worst_gap) worst = a;
+        if (!sweep_masks && masked) {
+            TPH_LOGI("LATCH_ADDR idx=%u A=%02x mean_S1234=%u,%u,%u,%u low_S1234=%u,%u,%u,%u gap_max=%u low_gap_max=%u col=%u\r\n",
+                     a, (unsigned)TPH_ADDR_TABLE[a], r->sum[0]/TEST_COLUMNS, r->sum[1]/TEST_COLUMNS,
+                     r->sum[2]/TEST_COLUMNS, r->sum[3]/TEST_COLUMNS, r->low_sum[0]/TEST_COLUMNS,
+                     r->low_sum[1]/TEST_COLUMNS, r->low_sum[2]/TEST_COLUMNS, r->low_sum[3]/TEST_COLUMNS,
+                     r->worst_gap, r->worst_low_gap, r->worst_col);
+        }
+    }
+    TPH_LOGI("LATCH_TIME pattern=%s masked=%u n=%u min=%u max=%u over1056=%u under183=%u worst_idx=%u gap_max=%u\r\n",
+             pattern, (unsigned)masked, count, min_dt, max_dt, over, under, worst, stats[worst].worst_gap);
 }
 
 void tph_dwt_bench(void)
@@ -2007,7 +1945,7 @@ void tph_dwt_bench(void)
     tph_gpio_init();
     GPIO_DOWN(PIN_TPH_ENABLE);
     GPIO_DOWN(PIN_VDD15V_EN);
-    TPH_LOGI("DWT_BENCH_V2 CE=off heat=off boost=off motion=off slot=252 target=1008 units=cycles\r\n");
+    TPH_LOGI("LATCH_BENCH_V3 CE=off heat=off boost=off motion=off slot=252 target=1008 units=cycles\r\n");
     // AP frequency voting goes through the mailbox. Check actual active
     // cycle rate against an independent clock instead of the AP vote cache.
     int vote = bk_pm_module_vote_cpu_freq(PM_DEV_ID_DEFAULT, PM_CPU_FRQ_480M);
@@ -2026,53 +1964,18 @@ void tph_dwt_bench(void)
     }
     GPIO_UP(PIN_VL_ENABLE);
     rtos_delay_milliseconds(20);
-    measure_gpio_cost();
+    TPH_LOGI("LATCH_MODE single_strobe=1 tail=zero_address0 units=cycles indirect_only=1\r\n");
     bench_ready = true;
-    const char *names[] = {"blank", "sparse", "full"};
-    for (unsigned p = 0; p < 3; ++p) {
-        TphTestColumn_t col;
-        memset(&col, p == 2 ? 0xff : 0, sizeof(col));
-        if (p == 1) {
-            col.c_data[0] = 1;
-            col.m_data[12] = 0x10;
-            col.y_data[24] = 0x80;
-        }
-        for (unsigned m = 0; m < 2; ++m) {
-            mask_irqs = m;
-            unsigned min = ~0u, max = 0, late = 0, low_min = ~0u, low_max = 0, short_low = 0;
-            unsigned worst_s = 0, worst_addr = 0;
-            for (unsigned n = 0; n < TEST_COLUMNS; ++n) {
-                tph_fire_one_column(&col);
-                if (counter_failed) goto cleanup;
-                for (unsigned i = 0; i < 100; ++i) {
-                    unsigned low = rises[i] - falls[i];
-                    if (low < low_min) low_min = low;
-                    if (low > low_max) low_max = low;
-                    if (low < 183) ++short_low;
-                    if (i < 4) continue;
-                    unsigned delta = falls[i] - falls[i-4];
-                    if (delta < min) min = delta;
-                    if (delta > max) {
-                        max = delta;
-                        worst_s = i%4 + 1;
-                        worst_addr = i/4;
-                    }
-                    if (delta > 1056) ++late;
-                }
-                rtos_delay_milliseconds(2);
-            }
-            TPH_LOGI("DWT_RESULT pattern=%s masked=%u intervals=%u min=%u max=%u over1056=%u worst_S=%u addr_idx=%u low_min=%u low_max=%u under183=%u\r\n",
-                     names[p], m, TEST_COLUMNS*96, min, max, late, worst_s, worst_addr, low_min, low_max, short_low);
-        }
-    }
-cleanup:
+    compare_latches(true, true);
+    if (!counter_failed && !latch_failed) compare_latches(false, false);
+    if (!counter_failed && !latch_failed) compare_latches(true, false);
     bench_ready = false;
     GPIO_DOWN(PIN_TPH_CE);
     for (unsigned i = 0; i < 4; ++i) GPIO_DOWN(s_pins[i]);
     for (unsigned i = 0; i < 6; ++i) GPIO_DOWN(d_pins[i]);
     for (unsigned i = 0; i < 7; ++i) GPIO_DOWN(a_pins[i]);
     GPIO_DOWN(PIN_VL_ENABLE);
-    TPH_LOGI("DWT_END status=%s\r\n", counter_failed ? "counter_timeout" : "complete");
+    TPH_LOGI("DWT_END status=%s\r\n", counter_failed ? "counter_timeout" : latch_failed ? "latch_error" : "complete");
 }
 
 enum {
@@ -2201,4 +2104,3 @@ void print_magenta_vs_yellow_demo(void) {
     BLOCK_LOGI("      COLOR BLOCK TEST PRINTED COMPLETED!         \r\n");
     BLOCK_LOGI("==================================================\r\n");
 }
-
