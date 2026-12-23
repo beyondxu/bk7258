@@ -59,11 +59,13 @@ void pwr_early_hold_power(void) {
     };
     bk_gpio_set_config(PIN_POWER_HOLD, &cfg);
     GPIO_UP(PIN_POWER_HOLD);
-	 bk_motor_boost_power((PRINTER_DATA_AUDIT || PRINTER_APP_PAYLOAD_AUDIT) ? 0 : 1); /* audit never enables boost */
+	 bk_motor_boost_power(0); /* audit never enables boost */
     os_printf("[PWR_MGR] Power Latch LOCKED (GPIO_14 = HIGH)\r\n");
 }
 
+static volatile bool u5_shutdown;
 void pwr_system_shutdown(void) {
+    u5_shutdown = true;
     os_printf("\r\n>>> Starting System Safe Shutdown Sequence... <<<\r\n");
     printer_protocol_block_for_shutdown();
 #if PRINTER_USER_FEEDBACK
@@ -299,7 +301,11 @@ void standalone_carriage_blank_spi_test(void);
 // ==========================================
 // 4. 应用任务主入口
 // ==========================================
+#include "u5_feed_test.h"
 static void app_printer_task_entry(void *arg) {
+    u5_feed_test();
+    rtos_delete_thread(NULL);
+    return;
 #if PRINTER_USER_FEEDBACK
     printer_panel_init();
     printer_panel_beep();
