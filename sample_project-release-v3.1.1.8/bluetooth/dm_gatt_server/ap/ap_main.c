@@ -359,6 +359,20 @@ static void app_printer_task_entry(void *arg) {
         if (boot_prep) {
             link_ready=false;s_printer_link_ready=false;
             os_printf("[SYS] BOOT_CARRIAGE_FAILED code=%d printing_BLOCKED restore_LEFT_before_restart\r\n",boot_prep);
+            if ((boot_prep==-18 || boot_prep==-16) && motor_oc3_ready()) {
+                unsigned lows=0, changes=0, prev=motor_oc3_active();
+                os_printf("[OC3_MONITOR] start gpio24=%u 10s no_retry\r\n",!prev);
+                for (unsigned i=0;i<500;++i) {
+                    rtos_delay_milliseconds(20);
+                    unsigned low=motor_oc3_active();
+                    lows+=low;
+                    if (low!=prev) {
+                        if (++changes<=10) os_printf("[OC3_EDGE] sample=%u gpio24=%u\r\n",i,!low);
+                        prev=low;
+                    }
+                }
+                os_printf("[OC3_MONITOR] end low_samples=%u/500 changes=%u blocked\r\n",lows,changes);
+            }
         }
     }
     if (link_ready && !PRINTER_CARRIAGE_TEST && PRINTER_BOOT_WASTE_CLEAN) {
@@ -388,7 +402,7 @@ static void app_printer_task_entry(void *arg) {
         os_printf("[SYS] APP_SERVICE_BLACK_YELLOW_V1 margin_each=%lu print_steps=%lu span=%lu service_head_OFF black_then_yellow\r\n",
                   (unsigned long)PRINTER_SERVICE_MARGIN_STEPS, (unsigned long)PRINTER_SERVICE_BASE_STEPS, (unsigned long)PRINTER_SERVICE_SPAN_STEPS);
 #else
-        os_printf("[SYS] APP_SERVICE_CMY_PAD_PRESPRAY DUAL_50MM_DARK25_V1 requires_HC_prespray_58us_pad32 margin_each=%lu print_steps=%lu span=%lu actual_APP_CMY bands_24 alternating_direction page_full_visits2_then_print_range_visits1 then_load_steps=%u\r\n",
+        os_printf("[SYS] APP_SERVICE_CMY_PAD_PRESPRAY DUAL_50MM_DARK25_OC3_V2 requires_HC_prespray_58us_pad32 margin_each=%lu print_steps=%lu span=%lu actual_APP_CMY bands_24 alternating_direction page_full_visits2_then_print_range_visits1 then_load_steps=%u\r\n",
                   (unsigned long)PRINTER_SERVICE_MARGIN_STEPS, (unsigned long)PRINTER_SERVICE_BASE_STEPS, (unsigned long)PRINTER_SERVICE_SPAN_STEPS, PRINTER_PAGE_PRELOAD_STEPS);
 #endif
 #elif PRINTER_BLACK_PREFIX

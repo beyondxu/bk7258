@@ -9,22 +9,6 @@ static uint32_t s_waste_pad_advance;
 static uint32_t s_waste_measured_full;
 static uint32_t s_waste_last_full_seek;
 
-/* Clear an asserted switch at boot so the outward seek always finds its edge. */
-static int printer_waste_release_boot_reference(void){
- const uint32_t limit=PRINTER_PAGE_PAD_ADVANCE_STEPS+PRINTER_PAD_ADVANCE_STEPS;
- s_buf_seek_oc3_release=true;
- int result=printer_buffered_reposition_at_speed(0U,limit,PRINTER_WIPE_STEP_US);
- s_buf_seek_oc3_release=false;
- printer_buffered_stop();
- if(!result){
-  rtos_delay_milliseconds(20U);
-  if(motor_oc3_active())result=PRINTER_OC3_STUCK;
- }
- os_printf("[BOOT_PAD_RELEASE] steps=%lu cap=%lu code=%d head_OFF\r\n",
-           (unsigned long)s_buf_steps,(unsigned long)limit,result);
- return result;
-}
-
 static int printer_waste_seek_from(uint32_t search_steps,bool print_range,uint32_t advance){
  const bool continuous=advance==PRINTER_PAGE_PAD_ADVANCE_STEPS;
  const bool boot=advance==PRINTER_PAD_ADVANCE_STEPS;
@@ -42,9 +26,9 @@ static int printer_waste_seek_from(uint32_t search_steps,bool print_range,uint32
                            min_print_steps+PRINTER_PRINT_SHORTER_STEPS+PRINTER_PAD_PRINT_RETREAT_STEPS:PRINTER_SERVICE_SPAN_STEPS;
  if(!motor_oc3_ready())return -17;
  if(motor_oc3_active()){
-  if(!boot)return PRINTER_OC3_STUCK;
-  int release=printer_waste_release_boot_reference();
-  if(release){printer_bidirectional_abort();return release;}
+  /* Open cable also reads LOW with R23. Never infer position at startup. */
+  if(boot)os_printf("[OC3_START_LOW] check_FPC2_restore_LEFT_no_motion\r\n");
+  return PRINTER_OC3_STUCK;
  }
  if(tph_mcu_set_head_power(0)!=BK_OK)return -8;
  if(printer_buffered_claim())return -14;
@@ -71,6 +55,9 @@ static int printer_waste_seek_from(uint32_t search_steps,bool print_range,uint32
   rtos_delay_milliseconds(1U);
  }
  printer_buffered_stop();
+ os_printf("[OC3_SEEK] steps=%lu cap=%lu gpio24=%u hit=%u error=%lu head_OFF\r\n",
+           (unsigned long)s_buf_steps,(unsigned long)search_steps,(unsigned)!motor_oc3_active(),
+           (unsigned)s_oc3_hit,(unsigned long)s_buf_error);
  if(s_buf_error&&s_buf_error!=3U)goto failed;
  if(!(s_oc3_hit||motor_oc3_active())){result=PRINTER_OC3_NOT_FOUND;goto failed;}
  const uint32_t seek_steps=continuous?s_buf_oc3_reference:s_buf_steps;

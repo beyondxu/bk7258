@@ -62,10 +62,12 @@ bk_err_t motor_oc3_init(void){
     s_oc3_ready=0U;
     (void)bk_gpio_disable_interrupt(TPH_OC3_GPIO);
     (void)gpio_dev_unmap(TPH_OC3_GPIO);
-    gpio_config_t cfg={.io_mode=GPIO_INPUT_ENABLE,.pull_mode=GPIO_PULL_UP_EN,
+    /* RPM17-2.0 FPC2 pin 4 has R23 20k and C38 100n to ground. */
+    gpio_config_t cfg={.io_mode=GPIO_INPUT_ENABLE,.pull_mode=GPIO_PULL_DISABLE,
                        .func_mode=GPIO_SECOND_FUNC_DISABLE};
     bk_err_t result=bk_gpio_set_config(TPH_OC3_GPIO,&cfg);
     if(result!=BK_OK)return result;
+    rtos_delay_milliseconds(12U); /* allow six nominal external RC constants */
     result=bk_gpio_set_interrupt_type(TPH_OC3_GPIO,GPIO_INT_TYPE_FALLING_EDGE);
     if(result!=BK_OK)return result;
     result=bk_gpio_register_isr(TPH_OC3_GPIO,motor_oc3_isr);
@@ -75,7 +77,7 @@ bk_err_t motor_oc3_init(void){
     result=bk_gpio_enable_interrupt(TPH_OC3_GPIO);
     if(result!=BK_OK)return result;
     s_oc3_ready=1U;
-    printf("[OC3_INIT] gpio=24 input_pullup active_LOW falling_irq initial_level=%u\r\n",
+    printf("[OC3_INIT] gpio=24 OC3_V2 external_R23_no_pull active_LOW falling_irq initial_level=%u\r\n",
            (unsigned)bk_gpio_get_input(TPH_OC3_GPIO));
     return BK_OK;
 }
