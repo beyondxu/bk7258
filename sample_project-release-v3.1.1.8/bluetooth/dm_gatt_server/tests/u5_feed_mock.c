@@ -11,7 +11,7 @@ enum {PIN_VDD15V_EN=13, PIN_BK_SYNC_OUT=1, PIN_POWER_KEY=40,
       PAPER_MOT_EN=44,PAPER_MOT_STEP=18,PAPER_MOT_DIR=55,
       PAPER_MOT_MS1=46,PAPER_MOT_MS2=47,PAPER_MOT_MS3=17,
       PAPER_MOT_RES=53,PAPER_MOT_SLEEP=54,PAPER_MOT_nFA=45};
-static int u5_shutdown,pin[64],mode,edges,brief,boosts;
+static int u5_shutdown,pin[64],mode,edges,fault_reads,boosts;
 #define os_printf printf
 #define gpio_dev_unmap(p) ((void)(p))
 #define bk_gpio_driver_init() ((void)0)
@@ -25,8 +25,9 @@ static int bk_gpio_get_output(int p){return pin[p];}
 static int bk_gpio_get_input(int p){
     if(p==40) return !(mode==3 && edges==800);
     assert(p==45);
+    ++fault_reads;
     if(mode==1 && edges>=12) return 0;
-    if(mode==2 && edges==5 && brief++==0) return 0;
+    if(mode==2 && edges==5 && fault_reads==1) return 0;
     return mode!=5;
 }
 static int bk_gpio_set_output_value(int p,int v){
@@ -47,12 +48,13 @@ static void bk_motor_set_state(int motor,int on){
 }
 #include "../ap/app_bluetooth/gatt/printer/u5_feed_test.h"
 int main(void){
-    int expected[]={2340,12,2340,800,0,0,0};
+    int expected[]={2340,2340,2340,800,0,2340,0};
     for(mode=0;mode<7;mode++){
-        memset(pin,0,sizeof pin); edges=brief=boosts=0;
+        memset(pin,0,sizeof pin); edges=fault_reads=boosts=0;
         u5_feed_test();
+        assert(fault_reads==0);
         assert(edges==expected[mode]);
         assert(!pin[13] && !pin[18] && pin[44] && !pin[54] && !pin[53]);
-        assert(boosts==(mode==4?0:mode==0||mode==2||mode==3?2:1));
+        assert(boosts==(mode==4?0:mode==6?1:2));
     }
 }

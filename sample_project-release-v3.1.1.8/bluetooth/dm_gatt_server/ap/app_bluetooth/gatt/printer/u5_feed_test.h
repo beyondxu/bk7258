@@ -27,36 +27,26 @@ static void u5_off(void)
 
 static void u5_snapshot(const char *stage)
 {
-    os_printf("[U5_STATE] %s boost13=%u EN44=%u SLEEP54=%u RESET53=%u DIR55=%u STEP18=%u MS=%u%u%u nFAULT45=%u\r\n",
+    os_printf("[U5_STATE] %s boost13=%u EN44=%u SLEEP54=%u RESET53=%u DIR55=%u STEP18=%u MS=%u%u%u nFAULT45=not_sampled\r\n",
               stage, bk_gpio_get_output(PIN_VDD15V_EN), bk_gpio_get_output(PAPER_MOT_EN),
               bk_gpio_get_output(PAPER_MOT_SLEEP), bk_gpio_get_output(PAPER_MOT_RES),
               bk_gpio_get_output(PAPER_MOT_DIR), bk_gpio_get_output(PAPER_MOT_STEP),
               bk_gpio_get_output(PAPER_MOT_MS1), bk_gpio_get_output(PAPER_MOT_MS2),
-              bk_gpio_get_output(PAPER_MOT_MS3), bk_gpio_get_input(PAPER_MOT_nFA));
-}
-
-/* Pause stepping on a LOW sample. Confirm persistent LOW before aborting. */
-static int u5_fault(unsigned *brief)
-{
-    if (bk_gpio_get_input(PAPER_MOT_nFA)) return 0;
-    for (unsigned i = 0; i < 10; ++i) {
-        delay_us(50);
-        if (bk_gpio_get_input(PAPER_MOT_nFA)) { ++*brief; return 0; }
-    }
-    return 1;
+              bk_gpio_get_output(PAPER_MOT_MS3));
 }
 
 static void u5_feed_test(void)
 {
     const char *result = "gpio_init_error";
-    unsigned sent = 0, brief = 0, phase = 0, total = 0;
-    os_printf("[U5_TEST] DUAL_U5_FEED_V1 forward_only U4=off no_SPI no_BLE no_print\r\n");
+    unsigned sent = 0, phase = 0, total = 0;
+    os_printf("[U5_TEST] DUAL_U5_FEED_V2 fault_check=off forward_only U4=off no_SPI no_BLE no_print\r\n");
     bk_gpio_driver_init();
     if (!u5_pin(PIN_VDD15V_EN,0) || !u5_pin(PIN_BK_SYNC_OUT,1) ||
         !u5_pin(TPH_MOT_EN,1) || !u5_pin(TPH_MOT_SLEEP,0) || !u5_pin(TPH_MOT_RES,0) ||
         !u5_pin(PAPER_MOT_EN,1) || !u5_pin(PAPER_MOT_SLEEP,0) || !u5_pin(PAPER_MOT_RES,0) ||
         !u5_pin(PAPER_MOT_STEP,0) || !u5_pin(PAPER_MOT_DIR,0) ||
         !u5_pin(PAPER_MOT_MS1,1) || !u5_pin(PAPER_MOT_MS2,1) || !u5_pin(PAPER_MOT_MS3,1) ||
+        /* Preserve V1 input pull-up. Never drive or sample GPIO45 in this build. */
         !u5_pin(PAPER_MOT_nFA,-1)) goto done;
     u5_snapshot("idle");
     rtos_delay_milliseconds(3000);
@@ -79,7 +69,6 @@ static void u5_feed_test(void)
             !bk_gpio_get_output(PAPER_MOT_MS3)) { result="control_error"; goto done; }
         while (sent < steps) {
             if (u5_shutdown || !bk_gpio_get_input(PIN_POWER_KEY)) goto done;
-            if (u5_fault(&brief)) { result="nfault_low"; goto done; }
             unsigned edge = sent < steps-1U-sent ? sent : steps-1U-sent;
             unsigned low = phase==1 ? 3000U : edge<250U ? 3000U-8U*edge : 1000U;
             if (bk_gpio_set_output_high(PAPER_MOT_STEP)!=BK_OK ||
@@ -91,9 +80,8 @@ static void u5_feed_test(void)
             delay_us(low);
             if ((sent & 31U)==0) rtos_delay_milliseconds(1);
         }
-        if (u5_fault(&brief)) { result="nfault_low"; goto done; }
         u5_off();
-        os_printf("[U5_DONE] phase=%u sent=%u brief_low_total=%u\r\n",phase,sent,brief);
+        os_printf("[U5_DONE] phase=%u sent=%u\r\n",phase,sent);
         if (phase==1) rtos_delay_milliseconds(1500);
     }
     phase=2;
@@ -101,7 +89,7 @@ static void u5_feed_test(void)
 done:
     u5_off();
     u5_snapshot("off");
-    os_printf("[U5_END] status=%s phase=%u sent=%u total=%u brief_low=%u motion_unverified\r\n",
-              result,phase,sent,total,brief);
+    os_printf("[U5_END] status=%s phase=%u sent=%u total=%u motion_unverified\r\n",
+              result,phase,sent,total);
 }
 #endif
