@@ -135,6 +135,17 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     if (PRINTER_PAGE_ONLY_SWATH >= 0 && (uint32_t)PRINTER_PAGE_ONLY_SWATH >= page.swaths) {
         printer_page_release(&page, printer_map_psram_free); return -4;
     }
+#if !PRINTER_APP_YELLOW_ONLY && !PRINTER_BLACK_PREFIX && !PRINTER_YELLOW_S1_REMAP
+    if (PRINTER_PAGE_ONLY_SWATH < 0 && cfg.x_pitch_centi_um == 4388U) {
+        uint32_t before[3];
+        memcpy(before, page.output_dots, sizeof(before));
+        printer_page_dark25(&page, printer_map_yield_cpu);
+        os_printf("[PAGE_DARK25] added_CMY=%lu,%lu,%lu max_gain_pct=25 single_pass_bits\r\n",
+                  (unsigned long)(page.output_dots[0] - before[0]),
+                  (unsigned long)(page.output_dots[1] - before[1]),
+                  (unsigned long)(page.output_dots[2] - before[2]));
+    }
+#endif
     result = printer_page_transform(&page, PRINTER_PAGE_TRANSFORM, printer_map_yield_cpu);
     if (result) { printer_page_release(&page, printer_map_psram_free); return result; }
 #if PRINTER_YELLOW_S1_REMAP

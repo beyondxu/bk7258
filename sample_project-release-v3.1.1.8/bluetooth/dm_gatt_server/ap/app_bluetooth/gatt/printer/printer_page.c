@@ -206,3 +206,62 @@ int printer_page_color_columns(const uint8_t *source, uint8_t *target,
     for (uint32_t i = 0; i < bytes; ++i) target[i] = source[i] & domains;
     return 0;
 }
+
+/* One pass over packed 8x8 tiles. Use original bits for all decisions.
+ * The weakest plane controls the gain so a saturated single colour or
+ * light background cannot turn into a dark patch. */
+void printer_page_dark25(printer_page_t *p, void (*yield_cpu)(void))
+{
+    const uint32_t plane = p->width * p->stride;
+    for (uint32_t x = 0; x < p->width; x += 8U) {
+        const unsigned w = p->width - x < 8U ? p->width - x : 8U;
+        for (uint32_t y = 0; y < p->height; y += 8U) {
+            const unsigned h = p->height - y < 8U ? p->height - y : 8U;
+            const unsigned area = w * h;
+            if (area < 16U) continue;
+            uint8_t cols[3][8] = {{0}};
+            unsigned count[3] = {0}, weakest = area;
+            uint8_t *base = p->planes + x * p->stride + y / 8U;
+            for (unsigned c = 0; c < 3; ++c) {
+                for (unsigned i = 0; i < w; ++i) {
+                    uint8_t b = base[c * plane + i * p->stride];
+                    cols[c][i] = b & (0xffU << (8U - h));
+                    count[c] += __builtin_popcount((unsigned)cols[c][i]);
+                }
+                if (count[c] < weakest) weakest = count[c];
+            }
+            if (3U * weakest <= area || weakest == area) continue;
+            /* Ramp from zero at 1/3 to +25% at 1/2. Leave at least half
+             * the remaining holes to preserve shadow detail. */
+            unsigned ramp = 6U * weakest - 2U * area;
+            if (ramp > area) ramp = area;
+            uint32_t seed = (x / 8U + 1U) * 2654435761U ^ (y / 8U + 1U) * 2246822519U;
+            seed ^= seed >> 16;
+            for (unsigned c = 0; c < 3; ++c) {
+                unsigned quota = (count[c] * ramp) / (4U * area);
+                if (quota > (area - count[c]) / 2U) quota = (area - count[c]) / 2U;
+                /* Same deterministic shuffle on identical planes keeps
+                 * neutral pixels neutral. Fill only gaps between ink dots. */
+                uint8_t order[64];
+                if (!quota) continue;
+                for (unsigned n = 0; n < 64; ++n) order[n] = (uint8_t)n;
+                uint32_t state = seed;
+                for (unsigned n = 64; n && quota; --n) {
+                    state = state * 1664525U + 1013904223U;
+                    unsigned j = ((state >> 16) * n) >> 16;
+                    unsigned pos = order[j], i = pos >> 3, row = pos & 7U;
+                    order[j] = order[n - 1U];
+                    unsigned mask = 0x80U >> row;
+                    if (i >= w || row >= h || (cols[c][i] & mask)) continue;
+                    unsigned b = cols[c][i];
+                    if (!((b << 1) & (b >> 1) & mask) &&
+                        !(i && i + 1U < w && (cols[c][i-1] & cols[c][i+1] & mask))) continue;
+                    base[c * plane + i * p->stride] |= mask;
+                    ++p->output_dots[c];
+                    --quota;
+                }
+            }
+        }
+        if (yield_cpu && (x & 31U) == 0U) yield_cpu();
+    }
+}
