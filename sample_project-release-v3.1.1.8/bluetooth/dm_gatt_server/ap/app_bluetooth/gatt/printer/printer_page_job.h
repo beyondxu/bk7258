@@ -154,6 +154,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
 #endif
 #if PRINTER_SPLIT_X_V8
     gap11_t *gaps=printer_map_psram_alloc(sizeof(*gaps));
+    unsigned removed=page_color12(&page,printer_map_yield_cpu);
     page_rows_t *audit=printer_map_psram_alloc(sizeof(*audit));
     if (!gaps || !audit || page_rows_begin(audit,&page,printer_map_yield_cpu)) {
         if (gaps) printer_map_psram_free(gaps);
@@ -165,7 +166,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
 #endif
 #if PRINTER_SPLIT_X_V8
     unsigned extra=gap11_plan(&page,audit,gaps,printer_map_yield_cpu);
-    os_printf("[GAP11] extra_each=%u max_per_row=173 no_repeat\r\n",extra);
+    os_printf("[TONE12] removed_each=%u extra_each=%u max_per_row=259 planned_only\r\n",removed,extra);
 #endif
     uint8_t *columns = printer_map_psram_alloc(PRINTER_PAGE_COLUMNS * 100U);
     uint8_t *scratch = printer_map_psram_alloc(page.width * 72U);

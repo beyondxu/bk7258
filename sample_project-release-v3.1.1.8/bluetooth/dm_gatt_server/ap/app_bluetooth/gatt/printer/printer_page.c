@@ -343,7 +343,7 @@ int page_rows_count(page_rows_t *a, unsigned origin, const uint8_t *columns)
 
 /* Among the 1638 nominal half-columns, only use gaps flanked by two
  * composite black pixels. Select one candidate in each complete group
- * of three per row, with a changing phase to avoid fixed stripes. */
+ * of two per row, with a changing phase to avoid fixed stripes. */
 static unsigned split_grid(unsigned x){return (x*1637U+559U)/1118U;}
 static unsigned composite(const printer_page_t *p,unsigned x,unsigned y){
     unsigned stride=p->width*p->stride;
@@ -354,15 +354,15 @@ unsigned gap11_plan(const printer_page_t *p,page_rows_t *a,gap11_t *g,void (*yie
     memset(g,0,sizeof(*g));
     unsigned total=0;
     for(unsigned y=0;y<992;++y){
-        unsigned candidates[3],n=0;
+        unsigned candidates[2],n=0;
         uint32_t state=0x9372bdefU ^ ((y+1U)*0x9e3779b1U);
         for(unsigned x=0;x<1118;++x){
             unsigned q=split_grid(x);
             if(split_grid(x+1)!=q+2 || !composite(p,x,y) || !composite(p,x+1,y))continue;
             candidates[n++]=q-x;
-            if(n!=3)continue;
+            if(n!=2)continue;
             state=state*1664525U+1013904223U;
-            unsigned gap=candidates[(state>>16)%3];
+            unsigned gap=candidates[(state>>31)];
             g->bits[gap][y/8]|=128U>>(y%8);
             for(unsigned c=0;c<3;++c)++a->remaining[y][c];
             ++total;
@@ -399,4 +399,52 @@ int gap11_apply(const printer_page_t *p,const gap11_t *g,unsigned origin,unsigne
         }
     }
     return 0;
+}
+
+/* Remove a small neutral component in clearly chromatic 8x8 tiles.
+ * Touch only CMY triples, always remove the same three bits together. */
+unsigned page_color12(printer_page_t *p,void (*yield_cpu)(void)){
+    if(!p || !p->planes || p->width!=1119 || p->height!=992 || p->stride!=124)return 0;
+    const unsigned plane=p->width*p->stride;
+    unsigned removed=0;
+    for(unsigned x=0;x<p->width;x+=8){
+        unsigned w=p->width-x<8?p->width-x:8;
+        for(unsigned b=0;b<p->stride;++b){
+            unsigned count[3]={0},n=0;
+            uint8_t positions[64];
+            uint8_t *v=p->planes+x*p->stride+b;
+            for(unsigned i=0;i<w;++i){
+                unsigned all=255;
+                for(unsigned c=0;c<3;++c){
+                    unsigned bits=v[i*p->stride+c*plane];
+                    count[c]+=__builtin_popcount(bits);
+                    all&=bits;
+                }
+                while(all){
+                    positions[n++]=(uint8_t)(8*i+__builtin_ctz(all));
+                    all&=all-1;
+                }
+            }
+            unsigned lo=count[0],hi=lo;
+            for(unsigned c=1;c<3;++c){
+                if(count[c]<lo)lo=count[c];
+                if(count[c]>hi)hi=count[c];
+            }
+            if(hi<4*w || hi-lo<2*w || lo>4*w)continue;
+            unsigned quota=n/5;
+            uint32_t seed=x*0x9e3779b1U+b*0x85ebca77U;
+            while(quota){
+                seed=1664525U*seed+1013904223U;
+                unsigned j=((seed>>16)*n)>>16, pos=positions[j];
+                positions[j]=positions[--n];
+                for(unsigned c=0;c<3;++c)
+                    v[(pos/8)*p->stride+c*plane]&=(uint8_t)~(1U<<(pos%8));
+                ++removed;
+                --quota;
+            }
+        }
+        if(yield_cpu && x%128==0)yield_cpu();
+    }
+    for(unsigned c=0;c<3;++c)p->output_dots[c]-=removed;
+    return removed;
 }

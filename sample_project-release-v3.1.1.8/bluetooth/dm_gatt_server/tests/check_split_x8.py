@@ -41,7 +41,7 @@ try:
                     assert all((c,i,y) in expected for c in range(3) for i in (x,x+1))
                     added.update((c,q,y) for c in range(3))
         assert len(added)==3*extra and extra>0
-        assert sum(1 for c,q,y in added if c==0 and y==0)==173
+        assert sum(1 for c,q,y in added if c==0 and y==0)==259
         for scan in range(84):
             rev=first^(scan%2)
             origin=scan//2*24

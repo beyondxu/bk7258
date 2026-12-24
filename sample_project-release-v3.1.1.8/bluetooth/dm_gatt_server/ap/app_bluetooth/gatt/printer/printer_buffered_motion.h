@@ -142,7 +142,11 @@ static void printer_buffered_tick(timer_id_t id){
  if(hold_for_oc3)return;
  if(s_buf_ink&&s_buf_steps==s_buf_lead){s_buf_sync_us=now;s_buf_sync=1U;bk_gpio_set_output_low(PIN_BK_SYNC_OUT);}
  if(!s_buf_active)return;
- GPIO_UP(TPH_MOT_STEP);delay_us(PRINTER_CANVAS_STEP_HIGH_US);GPIO_DOWN(TPH_MOT_STEP);
+ /* ATD5984 minimum high 1 us. Leave more time for the guarded timer
+  * update only during image acceleration, before the first SYNC. */
+ uint32_t high_us=(s_buf_ink && !s_buf_sync && s_buf_steps<PRINTER_CANVAS_RAMP_STEPS)
+                  ?10U:PRINTER_CANVAS_STEP_HIGH_US;
+ GPIO_UP(TPH_MOT_STEP);delay_us(high_us);GPIO_DOWN(TPH_MOT_STEP);
  ++s_buf_steps;++s_blank_spi_steps[s_buf_direction?1:0];
  if(!s_buf_active)return; /* OC3 may interrupt an already-started STEP high pulse */
  if(s_buf_steps==s_buf_target){
@@ -267,7 +271,7 @@ stop:
  if(armed&&!s_buf_sync)(void)tph_line_cancel(&ticket);
  if(s_oc3_hit)return printer_buffered_oc3_return(printer_buffered_full_return());
  printer_bidirectional_abort();
- os_printf("[BUFFERED_STOP] code=%d irq_error=%lu pulses=%lu no_blind_return\r\n",result,(unsigned long)s_buf_error,(unsigned long)s_buf_steps);
+ os_printf("[BUFFERED_STOP] code=%d irq_error=%lu pulses=%lu period_us=%lu sync=%u no_blind_return\r\n",result,(unsigned long)s_buf_error,(unsigned long)s_buf_steps,(unsigned long)s_buf_period,(unsigned)s_buf_sync);
  return result;
 }
 static int printer_execute_buffered_line(const uint8_t*columns,uint8_t direction){
