@@ -128,7 +128,7 @@
 #endif
 #define PRINTER_SMALL53 1 /* centered small image with the 50mm motor profile */
 #ifndef PRINTER_PAGE_INTERLACE
-#define PRINTER_PAGE_INTERLACE 0 /* f557bab uses fixed 24-row bands */
+#define PRINTER_PAGE_INTERLACE (PRINTER_PAGE_BAND_ROWS == 24U && PRINTER_MAP_REVERSE_Y == 0 && PRINTER_PAGE_COLOR_MODE == 1)
 #endif
 #ifndef PRINTER_PAGE_ONLY_SWATH
 #define PRINTER_PAGE_ONLY_SWATH (-1) /* diagnostic covers all physical rows */
