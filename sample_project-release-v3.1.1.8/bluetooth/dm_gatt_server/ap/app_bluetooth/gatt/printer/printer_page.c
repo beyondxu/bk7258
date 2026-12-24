@@ -21,9 +21,9 @@ void printer_page_release(printer_page_t *page, void (*release)(void *)) {
     if (page->planes) release(page->planes);
     memset(page, 0, sizeof(*page));
 }
-int printer_page_prepare(const uint8_t *bin, uint32_t length,
+static int prepare_layout(const uint8_t *bin, uint32_t length,
                          const printer_map_config_t *cfg, printer_page_t *page,
-                         void *(*allocate)(size_t), void (*release)(void *), void (*yield_cpu)(void)) {
+                         void *(*allocate)(size_t), void (*release)(void *), void (*yield_cpu)(void), unsigned small53) {
     if (!page || !allocate || !release) return -1;
     memset(page, 0, sizeof(*page));
     printer_map_route_t route;
@@ -36,6 +36,13 @@ int printer_page_prepare(const uint8_t *bin, uint32_t length,
     uint32_t width = PRINTER_PAGE_COLUMNS - max_delay;
     uint64_t divisor = (uint64_t)PRINTER_PAGE_SOURCE_WIDTH * PRINTER_PAGE_Y_PITCH;
     uint32_t height = (uint32_t)(((uint64_t)width * PRINTER_PAGE_SOURCE_HEIGHT * cfg->x_pitch_centi_um + divisor / 2) / divisor);
+    /* Preserve the V10 992-row feed. 1119 * 6 / (435/53) = 818.05.
+     * Choose 819 for equal integer margins on the 1139-column canvas. */
+    if (small53) {
+        if (cfg->x_pitch_centi_um != 4388U || width != 1139U) return -4;
+        width = 819U;
+        height = 992U;
+    }
     if (!height || height > PRINTER_PAGE_SOURCE_PADDED || width > PRINTER_PAGE_SOURCE_WIDTH) return -4;
     load_context_t load = {allocate(SRC_PLANE * 3U), 0};
     if (!load.source) return -2;
@@ -123,7 +130,9 @@ static int render_band(const printer_page_t *page, uint32_t first_row, uint32_t 
             const uint8_t *source = plane + y / 8U;
             for (uint32_t x = 0; x < page->width; ++x, source += page->stride) {
                 unsigned pixels = *source & mask;
-                const uint32_t base_x = reverse ? page->width - 1U - x : x;
+                const uint32_t inset = page->width == 819U && page->height == 992U &&
+                    page->cfg.x_pitch_centi_um == 4388U && page->max_delay == 41U ? 160U : 0U;
+                const uint32_t base_x = inset + (reverse ? page->width - 1U - x : x);
                 while (pixels) {
                     const uint32_t i = (uint32_t)__builtin_clz(pixels) - 24U - bit_offset;
                     pixels &= ~(0x80U >> (bit_offset + i));
@@ -264,4 +273,16 @@ void printer_page_dark25(printer_page_t *p, void (*yield_cpu)(void))
         }
         if (yield_cpu && (x & 31U) == 0U) yield_cpu();
     }
+}
+
+int printer_page_prepare(const uint8_t *bin, uint32_t length,
+                         const printer_map_config_t *cfg, printer_page_t *page,
+                         void *(*allocate)(size_t), void (*release)(void *), void (*yield_cpu)(void)) {
+    return prepare_layout(bin, length, cfg, page, allocate, release, yield_cpu, 0U);
+}
+
+int printer_page_small53(const uint8_t *bin, uint32_t length,
+                         const printer_map_config_t *cfg, printer_page_t *page,
+                         void *(*allocate)(size_t), void (*release)(void *), void (*yield_cpu)(void)) {
+    return prepare_layout(bin, length, cfg, page, allocate, release, yield_cpu, 1U);
 }

@@ -119,7 +119,11 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     cfg.first_nozzle = PRINTER_MAP_FIRST_NOZZLE;
     cfg.reverse_y = PRINTER_MAP_REVERSE_Y;
     printer_page_t page;
+#if PRINTER_SMALL53
+    int result = printer_page_small53(bin, length, &cfg, &page,
+#else
     int result = printer_page_prepare(bin, length, &cfg, &page,
+#endif
                          printer_map_psram_alloc, printer_map_psram_free, printer_map_yield_cpu);
     if (result) {
         os_printf("[PAGE_REJECT] code=%d no_motion\r\n", result);
@@ -135,16 +139,8 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     if (PRINTER_PAGE_ONLY_SWATH >= 0 && (uint32_t)PRINTER_PAGE_ONLY_SWATH >= page.swaths) {
         printer_page_release(&page, printer_map_psram_free); return -4;
     }
-#if !PRINTER_APP_YELLOW_ONLY && !PRINTER_BLACK_PREFIX && !PRINTER_YELLOW_S1_REMAP
-    if (PRINTER_PAGE_ONLY_SWATH < 0 && cfg.x_pitch_centi_um == 4388U) {
-        uint32_t before[3];
-        memcpy(before, page.output_dots, sizeof(before));
-        printer_page_dark25(&page, printer_map_yield_cpu);
-        os_printf("[PAGE_DARK25] added_CMY=%lu,%lu,%lu max_gain_pct=25 single_pass_bits\r\n",
-                  (unsigned long)(page.output_dots[0] - before[0]),
-                  (unsigned long)(page.output_dots[1] - before[1]),
-                  (unsigned long)(page.output_dots[2] - before[2]));
-    }
+#if PRINTER_SMALL53
+    os_printf("[SMALL53] raster=819x992 inset=160 motion=50mm dark25=0 c12=0\r\n");
 #endif
     result = printer_page_transform(&page, PRINTER_PAGE_TRANSFORM, printer_map_yield_cpu);
     if (result) { printer_page_release(&page, printer_map_psram_free); return result; }
@@ -171,11 +167,11 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
 #if PRINTER_PAGE_INTERLACE
     os_printf("[PAGE_INTERLACE] v3 mask=coordinate_hash balance=S1_S4 window=192 blocks=8 exact_once leading_edge_adaptive\r\n");
 #endif
-    os_printf("[PAGE_PLAN] source=1180x1476 output=%lux%lu swaths=%lu columns=1180 max_delay=%lu pitch=%lu y_pitch=4233 direction=%ld feed_steps=%u transform=%u color_mode=%u CANDIDATE_FEED aspect_fit\r\n",
+    os_printf("[PAGE_PLAN] source=1180x1476 output=%lux%lu swaths=%lu columns=1180 max_delay=%lu pitch=%lu y_pitch=4233 direction=%ld feed_steps=%u transform=%u color_mode=%u physical_width_unverified\r\n",
               (unsigned long)page.width, (unsigned long)page.height, (unsigned long)bands,
               (unsigned long)page.max_delay, (unsigned long)cfg.x_pitch_centi_um,
               (long)cfg.x_direction, (unsigned)PRINTER_PAGE_FEED_STEPS, (unsigned)PRINTER_PAGE_TRANSFORM, (unsigned)PRINTER_PAGE_COLOR_MODE);
-    os_printf("[PAGE_SIZE] canvas_width_um=%lu canvas_height_um=%lu APP_white_margins_preserved measured_calibration_required\r\n",
+    os_printf("[PAGE_SIZE] grid_width_um=%lu grid_height_um=%lu APP_white_margins_preserved measured_calibration_required\r\n",
               (unsigned long)(((uint64_t)page.width*cfg.x_pitch_centi_um+50U)/100U),
               (unsigned long)(((uint64_t)page.height*PRINTER_PAGE_Y_PITCH+50U)/100U));
     os_printf("[PAGE_DOTS] source_CMY=%lu,%lu,%lu resized_CMY=%lu,%lu,%lu\r\n",

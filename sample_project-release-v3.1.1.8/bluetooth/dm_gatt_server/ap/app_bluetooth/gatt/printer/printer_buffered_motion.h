@@ -78,8 +78,7 @@ static uint32_t printer_buffered_period(uint32_t i){
  uint32_t ramp=printer_buffered_ramp_steps();
  uint32_t cruise=s_buf_cruise_step_us;
  uint32_t edge=i<s_buf_target-1U-i?i:s_buf_target-1U-i;
- uint32_t start=s_buf_ink?PRINTER_CANVAS_START_US:PL_START_PERIOD_US;
- return edge<ramp?start-(start-cruise)*edge/ramp:cruise;
+ return edge<ramp?PL_START_PERIOD_US-(PL_START_PERIOD_US-cruise)*edge/ramp:cruise;
 }
 static void printer_buffered_stop(void){
  s_buf_active=0U;
