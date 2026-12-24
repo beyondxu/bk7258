@@ -73,11 +73,34 @@ static int printer_buffered_set_direction_after_hold(uint8_t direction,uint32_t 
 static int printer_buffered_set_direction(uint8_t direction){
  return printer_buffered_set_direction_after_hold(direction,PRINTER_TURN_HOLD_US);
 }
-static uint32_t printer_buffered_ramp_steps(void){return s_buf_ink?PRINTER_CANVAS_RAMP_STEPS:PL_RAMP_STEPS;}
+/* Keep V1 service distances, calibration and lead in 1/16 units.
+ * Only the image timer operates in 1/32 units. ATD5984 table 1. */
+#if PRINTER_CANVAS_STEP_US != 120U || PRINTER_CANVAS_COLUMN_US != 720U || PRINTER_CANVAS_STEP_HIGH_US >= 60U
+#error V9 requires V1 timing
+#endif
+static bool s_image_ms32;
+static int printer_u4_mode(bool fine){
+ if(s_buf_active || bk_gpio_get_output(TPH_MOT_STEP))return -14;
+ /* MS3:MS2:MS1 = 010 or 111. No STEP edge during selection. */
+ if(bk_gpio_set_output_high(TPH_MOT_MS2)!=BK_OK ||
+    (fine?bk_gpio_set_output_low(TPH_MOT_MS3):bk_gpio_set_output_high(TPH_MOT_MS3))!=BK_OK ||
+    (fine?bk_gpio_set_output_low(TPH_MOT_MS1):bk_gpio_set_output_high(TPH_MOT_MS1))!=BK_OK)return -14;
+ delay_us(10U);
+ return bk_gpio_get_output(TPH_MOT_MS1)==!fine && bk_gpio_get_output(TPH_MOT_MS2) &&
+        bk_gpio_get_output(TPH_MOT_MS3)==!fine ? 0 : -14;
+}
+static uint32_t printer_buffered_ramp_steps(void){
+ return s_image_ms32?2U*PRINTER_CANVAS_RAMP_STEPS:(s_buf_ink?PRINTER_CANVAS_RAMP_STEPS:PL_RAMP_STEPS);
+}
 static uint32_t printer_buffered_period(uint32_t i){
  uint32_t ramp=printer_buffered_ramp_steps();
  uint32_t cruise=s_buf_cruise_step_us;
  uint32_t edge=i<s_buf_target-1U-i?i:s_buf_target-1U-i;
+ if(s_image_ms32 && edge<ramp){
+  /* Two pulses sum to the original V1 ramp interval, including odd us. */
+  uint32_t pair=PL_START_PERIOD_US-(PL_START_PERIOD_US-PRINTER_CANVAS_STEP_US)*(edge/2U)/PRINTER_CANVAS_RAMP_STEPS;
+  return (pair+(edge&1U))/2U;
+ }
  return edge<ramp?PL_START_PERIOD_US-(PL_START_PERIOD_US-cruise)*edge/ramp:cruise;
 }
 static void printer_buffered_stop(void){
@@ -168,6 +191,7 @@ static int printer_buffered_claim(void){
 static int printer_execute_buffered_scan(const uint8_t*columns,uint8_t direction,uint32_t cruise_step_us,bool page_scan){
  tph_line_ticket_t ticket={0};
  int result=0,armed=0;
+ const bool fine=page_scan && columns!=NULL;
  if(direction>1U)return -1;
  if(!s_bidi_known||direction!=(s_bidi_right?0U:1U))return -7;
  if(s_bidi_at_wiper){
@@ -213,6 +237,15 @@ static int printer_execute_buffered_scan(const uint8_t*columns,uint8_t direction
  s_buf_target=printer_buffered_print_span();
  s_buf_lead=(s_buf_target*PRINTER_CANVAS_STEP_US-
              (PRINTER_CANVAS_COLUMNS-1U)*PRINTER_CANVAS_COLUMN_US)/(2U*PRINTER_CANVAS_STEP_US);
+ if(fine){
+  if(s_buf_lead<PRINTER_CANVAS_RAMP_STEPS+32U || cruise_step_us!=120U){result=-14;goto stop;}
+  s_image_ms32=true;
+  if(printer_u4_mode(true)){result=-14;goto stop;}
+  s_buf_target*=2U;
+  s_buf_lead*=2U;
+  cruise_step_us/=2U;
+  s_buf_cruise_step_us=cruise_step_us;
+ }
  s_buf_period=printer_buffered_period(0U);s_buf_last_irq=(uint32_t)bk_aon_rtc_get_us();
  __sync_synchronize();
  uint32_t begin=s_buf_last_irq;unsigned saw_low=0;
@@ -231,6 +264,16 @@ static int printer_execute_buffered_scan(const uint8_t*columns,uint8_t direction
  s_buf_active=0U;
  bk_gpio_set_output_high(PIN_BK_SYNC_OUT); /* release or abort HC32 line */
  unsigned optical_end=direction&&(s_oc3_hit||motor_oc3_active());
+ if(fine){
+  /* End on a shared 1/16 position. Never launch a return from a partial pair. */
+  if(result || s_buf_error || s_buf_steps!=s_buf_target || optical_end || printer_u4_mode(false)){
+   if(!result)result=-14;
+   goto stop;
+  }
+  s_image_ms32=false;
+  os_printf("[U4_MS32] pulses=%lu lead=%lu step_us=60 col_us=720 restored=16 position_unverified\r\n",
+    (unsigned long)s_buf_steps,(unsigned long)s_buf_lead);
+ }
  if(optical_end&&s_bidi_full_stroke){
   os_printf("[OC3_PRINT_ENDPOINT_MISMATCH] gpio24_hit=1 steps=%lu expected=%lu\r\n",
             (unsigned long)s_buf_steps,(unsigned long)s_buf_target);
@@ -256,6 +299,13 @@ static int printer_execute_buffered_scan(const uint8_t*columns,uint8_t direction
 stop:
  printer_buffered_stop();
  if(armed&&!s_buf_sync)(void)tph_line_cancel(&ticket);
+ if(s_image_ms32){
+  printer_bidirectional_abort();
+  s_image_ms32=false;
+  os_printf("[U4_MS32_ABORT] code=%d pulses=%lu target=%lu OC3=%u no_blind_return\r\n",
+    result,(unsigned long)s_buf_steps,(unsigned long)s_buf_target,(unsigned)s_oc3_hit);
+  return result;
+ }
  if(s_oc3_hit)return printer_buffered_oc3_return(printer_buffered_full_return());
  printer_bidirectional_abort();
  os_printf("[BUFFERED_STOP] code=%d irq_error=%lu pulses=%lu no_blind_return\r\n",result,(unsigned long)s_buf_error,(unsigned long)s_buf_steps);
