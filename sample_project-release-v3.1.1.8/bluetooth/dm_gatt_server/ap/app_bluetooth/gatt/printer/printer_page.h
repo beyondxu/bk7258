@@ -15,6 +15,12 @@ typedef struct {
     uint32_t source_dots[3], output_dots[3];
     printer_map_config_t cfg;
 } printer_page_t;
+typedef struct {
+    int16_t remaining[992][3];
+    uint8_t row[100][6];
+} page_rows_t;
+int page_rows_begin(page_rows_t *, const printer_page_t *, void (*)(void));
+int page_rows_count(page_rows_t *, unsigned, const uint8_t *);
 void printer_page_dark25(printer_page_t *page, void (*yield_cpu)(void));
 int printer_page_prepare(const uint8_t *bin, uint32_t length,
                          const printer_map_config_t *cfg, printer_page_t *page,

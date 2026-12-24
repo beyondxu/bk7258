@@ -26,10 +26,28 @@ dots=(u*3)()
 try:
     for first in (0,1):
         remaining=expected.copy()
+        audit=(C.c_int16*(992*3+300))()
+        assert r.lib.page_rows_begin(audit,C.byref(page),YIELD(0))==0
         for scan in range(84):
             rev=first^(scan%2)
             origin=scan//2*24
             assert fn(C.byref(page),origin,24,rev,buf,len(buf),work,len(work),dots,YIELD(0))==0
+            if scan==0:
+                broken=type(audit).from_buffer_copy(audit)
+                k=next(i for i,b in enumerate(buf) if b)
+                saved=buf[k]
+                buf[k]=saved & (saved-1)
+                assert r.lib.page_rows_count(broken,origin,buf)==0
+                buf[k]=saved
+                assert r.lib.page_rows_count(audit,origin,buf)==0
+                assert sum(broken)-sum(audit)==1
+                buf[k]|=128
+                assert r.lib.page_rows_count(broken,origin,buf)!=0
+                buf[k]=saved
+            else:
+                assert r.lib.page_rows_count(audit,origin,buf)==0
+            if scan%2:
+                assert not any(audit[:min(origin+24,992)*3])
             cfg=Config(4388,1 if rev else -1,0,0)
             payload=bytes(buf)
             found=[0]*3

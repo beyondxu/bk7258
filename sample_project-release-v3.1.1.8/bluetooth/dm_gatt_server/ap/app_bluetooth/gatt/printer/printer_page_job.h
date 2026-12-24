@@ -152,6 +152,15 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     result = printer_yellow_s1_remap(&page);
     if (result) { printer_page_release(&page, printer_map_psram_free); return result; }
 #endif
+#if PRINTER_SPLIT_X_V8
+    page_rows_t *audit=printer_map_psram_alloc(sizeof(*audit));
+    if (!audit || page_rows_begin(audit,&page,printer_map_yield_cpu)) {
+        if (audit) printer_map_psram_free(audit);
+        printer_page_release(&page,printer_map_psram_free);
+        os_printf("[ROW10] init_failed no_motion\r\n");
+        return -6;
+    }
+#endif
     uint8_t *columns = printer_map_psram_alloc(PRINTER_PAGE_COLUMNS * 100U);
     uint8_t *scratch = printer_map_psram_alloc(page.width * 72U);
     uint8_t *pass_columns = PRINTER_PAGE_COLOR_MODE == 2 ? printer_map_psram_alloc(PRINTER_PAGE_COLUMNS * 100U) : NULL;
@@ -254,6 +263,21 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
                   (unsigned long)(strip + 1U), (unsigned long)dots[2],
                   (unsigned long)printer_crc32(columns, PRINTER_PAGE_COLUMNS * 100U));
 #endif
+#if PRINTER_SPLIT_X_V8
+        if (page_rows_count(audit, strip*24U, columns)) {
+            os_printf("[ROW10] invalid_or_extra band=%lu leg=%u\r\n",(unsigned long)strip+1,leg);
+            result=-6;goto done;
+        }
+        if (leg==1U) {
+            for (unsigned y=strip*24U;y<page.height && y<(strip+1)*24U;++y) {
+                const int16_t *left=audit->remaining[y];
+                if (left[0] || left[1] || left[2]) {
+                    os_printf("[ROW10] y=%u missing_CMY=%d,%d,%d\r\n",y,left[0],left[1],left[2]);
+                    result=-6;goto done;
+                }
+            }
+        }
+#endif
         os_printf("[PAGE_SWATH] index=%lu/%lu y=%lu dots_CMY=%lu,%lu,%lu\r\n",
                   (unsigned long)(strip + 1U), (unsigned long)bands, (unsigned long)(strip * PRINTER_PAGE_BAND_ROWS),
                   (unsigned long)dots[0], (unsigned long)dots[1], (unsigned long)dots[2]);
@@ -326,6 +350,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     os_printf("[SPLIT_X8_DONE] scans=%lu CMY=%lu,%lu,%lu match=%d ink_unverified\r\n",
         (unsigned long)scans,(unsigned long)emitted[0],(unsigned long)emitted[1],(unsigned long)emitted[2],match);
     if(!match){result=-6;goto done;}
+    os_printf("[ROW10] rows=992 CMY_counts=PASS ink_position_unverified\r\n");
 #endif
     failure_locked = false;
 #if PRINTER_PAGE_REPEAT_SAME_POWER
@@ -348,6 +373,9 @@ done:
 #endif
 #if PRINTER_BLACK_PREFIX
     if (black_columns) printer_map_psram_free(black_columns);
+#endif
+#if PRINTER_SPLIT_X_V8
+    printer_map_psram_free(audit);
 #endif
     if (columns) printer_map_psram_free(columns);
     if (scratch) printer_map_psram_free(scratch);

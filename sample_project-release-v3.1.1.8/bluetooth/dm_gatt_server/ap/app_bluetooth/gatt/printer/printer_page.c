@@ -288,3 +288,55 @@ void printer_page_dark25(printer_page_t *p, void (*yield_cpu)(void))
         if (yield_cpu && (x & 31U) == 0U) yield_cpu();
     }
 }
+
+/* Check CMY counts independently of the split renderer. A row is final
+ * once the sweep pair whose origin contains it has completed. */
+int page_rows_begin(page_rows_t *a, const printer_page_t *p, void (*yield_cpu)(void))
+{
+    if (!a || !p || !p->planes || p->height!=992U || p->width!=1119U || p->stride!=124U) return -1;
+    memset(a,0,sizeof(*a));
+    memset(a->row,255,sizeof(a->row));
+    printer_map_config_t cfg=p->cfg;
+    cfg.x_pitch_centi_um=4388U;
+    for (unsigned c=0;c<3;++c) {
+        for (unsigned r=0;r<192;++r) {
+            printer_map_route_t rt;
+            if (printer_map_route(c,r,&cfg,&rt) || rt.slot>=100U || !rt.mask || rt.mask>32U) return -1;
+            unsigned bit=__builtin_ctz(rt.mask);
+            if (bit/2!=c || a->row[rt.slot][bit]!=255) return -1;
+            a->row[rt.slot][bit]=(uint8_t)r;
+        }
+        for (unsigned x=0;x<p->width;++x) {
+            const uint8_t *src=p->planes+(c*p->width+x)*p->stride;
+            for (unsigned b=0;b<p->stride;++b) {
+                unsigned bits=src[b];
+                while (bits) {
+                    unsigned j=__builtin_clz(bits)-24U;
+                    ++a->remaining[b*8+j][c];
+                    bits&=~(128U>>j);
+                }
+            }
+            if (yield_cpu && (x&255U)==255U) yield_cpu();
+        }
+    }
+    return 0;
+}
+
+int page_rows_count(page_rows_t *a, unsigned origin, const uint8_t *columns)
+{
+    if (!a || !columns || origin>=992U || origin%24U) return -1;
+    for (unsigned x=0;x<PRINTER_PAGE_COLUMNS;++x) {
+        for (unsigned slot=0;slot<100;++slot) {
+            unsigned bits=*columns++;
+            while (bits) {
+                unsigned bit=__builtin_ctz(bits);
+                if (bit>=6 || a->row[slot][bit]>=192U) return -1;
+                unsigned y=origin+a->row[slot][bit];
+                if (y>=992U) return -1;
+                if (--a->remaining[y][bit/2]<0) return -1;
+                bits&=bits-1U;
+            }
+        }
+    }
+    return 0;
+}
