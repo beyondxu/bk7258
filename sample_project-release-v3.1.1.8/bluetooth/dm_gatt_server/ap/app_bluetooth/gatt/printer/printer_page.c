@@ -210,7 +210,7 @@ int printer_page_color_columns(const uint8_t *source, uint8_t *target,
 /* One pass over packed 8x8 tiles. Use original bits for all decisions.
  * The weakest plane controls the gain so a saturated single colour or
  * light background cannot turn into a dark patch. */
-void printer_page_dark25(printer_page_t *p, void (*yield_cpu)(void))
+static void page_density(printer_page_t *p, void (*yield_cpu)(void), unsigned neutral)
 {
     const uint32_t plane = p->width * p->stride;
     for (uint32_t x = 0; x < p->width; x += 8U) {
@@ -230,15 +230,23 @@ void printer_page_dark25(printer_page_t *p, void (*yield_cpu)(void))
                 }
                 if (count[c] < weakest) weakest = count[c];
             }
-            if (3U * weakest <= area || weakest == area) continue;
+            if (neutral) {
+                /* Only near-neutral midtones, after the standard Dark25 pass. */
+                if (weakest * 8U < area || count[0] * 4U >= 3U * area ||
+                    count[0] * 3U > weakest * 4U || count[1] * 3U > weakest * 4U ||
+                    count[2] * 3U > weakest * 4U) continue;
+            } else if (3U * weakest <= area || weakest == area) continue;
             /* Ramp from zero at 1/3 to +25% at 1/2. Leave at least half
              * the remaining holes to preserve shadow detail. */
-            unsigned ramp = 6U * weakest - 2U * area;
+            unsigned ramp = neutral ? 0U : 6U * weakest - 2U * area;
             if (ramp > area) ramp = area;
             uint32_t seed = (x / 8U + 1U) * 2654435761U ^ (y / 8U + 1U) * 2246822519U;
             seed ^= seed >> 16;
             for (unsigned c = 0; c < 3; ++c) {
-                unsigned quota = (count[c] * ramp) / (4U * area);
+                if (neutral && c != 0U) break;
+                unsigned quota = neutral ? count[0] * 12U / 100U : (count[c] * ramp) / (4U * area);
+                if (neutral && quota > (3U * area / 4U - count[0]))
+                    quota = 3U * area / 4U - count[0];
                 if (quota > (area - count[c]) / 2U) quota = (area - count[c]) / 2U;
                 /* Same deterministic shuffle on identical planes keeps
                  * neutral pixels neutral. Fill only gaps between ink dots. */
@@ -264,4 +272,14 @@ void printer_page_dark25(printer_page_t *p, void (*yield_cpu)(void))
         }
         if (yield_cpu && (x & 31U) == 0U) yield_cpu();
     }
+}
+
+void printer_page_dark25(printer_page_t *p, void (*yield_cpu)(void))
+{
+    page_density(p, yield_cpu, 0U);
+}
+
+void printer_page_neutral_c12(printer_page_t *p, void (*yield_cpu)(void))
+{
+    page_density(p, yield_cpu, 1U);
 }

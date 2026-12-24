@@ -16,6 +16,7 @@ typedef struct {
     printer_map_config_t cfg;
 } printer_page_t;
 void printer_page_dark25(printer_page_t *page, void (*yield_cpu)(void));
+void printer_page_neutral_c12(printer_page_t *page, void (*yield_cpu)(void));
 int printer_page_prepare(const uint8_t *bin, uint32_t length,
                          const printer_map_config_t *cfg, printer_page_t *page,
                          void *(*allocate)(size_t), void (*release)(void *), void (*yield_cpu)(void));

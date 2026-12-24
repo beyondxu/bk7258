@@ -144,6 +144,10 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
                   (unsigned long)(page.output_dots[0] - before[0]),
                   (unsigned long)(page.output_dots[1] - before[1]),
                   (unsigned long)(page.output_dots[2] - before[2]));
+        const uint32_t cyan_before = page.output_dots[0];
+        printer_page_neutral_c12(&page, printer_map_yield_cpu);
+        os_printf("[PAGE_NEUTRAL_C12] C_before=%lu added_C=%lu M_Y_unchanged\r\n",
+                  (unsigned long)cyan_before, (unsigned long)(page.output_dots[0]-cyan_before));
     }
 #endif
     result = printer_page_transform(&page, PRINTER_PAGE_TRANSFORM, printer_map_yield_cpu);
@@ -239,6 +243,14 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
                   (unsigned long)(strip + 1U), (unsigned long)dots[2],
                   (unsigned long)printer_crc32(columns, PRINTER_PAGE_COLUMNS * 100U));
 #endif
+        uint32_t d1=0, d2=0;
+        for (uint32_t i=0; i<PRINTER_PAGE_COLUMNS*100U; ++i) {
+            d1 += columns[i]&1U;
+            d2 += (columns[i]>>1)&1U;
+        }
+        os_printf("[CYAN_ROUTE] band=%lu D1=%lu D2=%lu sum_ok=%u\r\n",
+                  (unsigned long)(strip+1U),(unsigned long)d1,(unsigned long)d2,
+                  (unsigned)(d1+d2==dots[0]));
         os_printf("[PAGE_SWATH] index=%lu/%lu y=%lu dots_CMY=%lu,%lu,%lu\r\n",
                   (unsigned long)(strip + 1U), (unsigned long)bands, (unsigned long)(strip * PRINTER_PAGE_BAND_ROWS),
                   (unsigned long)dots[0], (unsigned long)dots[1], (unsigned long)dots[2]);
