@@ -170,10 +170,10 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     if (result) goto done;
 #endif
     const uint32_t bands = (page.height + PRINTER_PAGE_BAND_ROWS - 1U) / PRINTER_PAGE_BAND_ROWS;
-    os_printf("[PAGE_BAND_PLAN] rows=%u bands=%lu base_feed_192=%u cumulative_fractional_feed no_duplicate_pixels\r\n",
+    os_printf("[PAGE_BAND_PLAN] rows=%u bands=%lu base_feed_192=%u cumulative_fractional_feed base_once\r\n",
               (unsigned)PRINTER_PAGE_BAND_ROWS, (unsigned long)bands, (unsigned)PRINTER_PAGE_FEED_STEPS);
 #if PRINTER_PAGE_INTERLACE
-    os_printf("[PAGE_INTERLACE] v3 mask=coordinate_hash balance=S1_S4 window=192 blocks=8 exact_once leading_edge_adaptive\r\n");
+    os_printf("[PAGE_INTERLACE] v3 mask=coordinate_hash balance=S1_S4 window=192 blocks=8 base_once leading_edge_adaptive\r\n");
 #endif
     os_printf("[PAGE_PLAN] source=1180x1476 output=%lux%lu swaths=%lu columns=1180 max_delay=%lu pitch=%lu y_pitch=4233 direction=%ld feed_steps=%u transform=%u color_mode=%u physical_width_unverified\r\n",
               (unsigned long)page.width, (unsigned long)page.height, (unsigned long)bands,
@@ -213,6 +213,10 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     }
 #endif
 #endif
+#if PRINTER_SMALL53 && PRINTER_PAGE_INTERLACE && PRINTER_PAGE_BIDIRECTIONAL
+    uint32_t extra=0;
+    os_printf("[SHADOW15] min_CMY_pct=50 max_repeat_pct=15 gap_bands=4 first_y=168\r\n");
+#endif
     for (uint32_t strip = 0; strip < bands; ++strip) {
         if (PRINTER_PAGE_ONLY_SWATH >= 0 && strip != (uint32_t)PRINTER_PAGE_ONLY_SWATH) continue;
         uint32_t dots[3];
@@ -236,6 +240,13 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
                                     scratch, page.width * 72U, dots, printer_map_yield_cpu);
 #endif
         if (result) goto done;
+#if PRINTER_SMALL53 && PRINTER_PAGE_INTERLACE && PRINTER_PAGE_BIDIRECTIONAL
+        uint32_t c_before=dots[0];
+        result=printer_page_shadow15(&page,strip*PRINTER_PAGE_BAND_ROWS,!scan_direction,
+                                    columns,PRINTER_PAGE_COLUMNS*100U,dots,printer_map_yield_cpu);
+        if (result) goto done;
+        extra+=dots[0]-c_before;
+#endif
 #if PRINTER_APP_YELLOW_ONLY
         for (uint32_t i = 0; i < PRINTER_PAGE_COLUMNS * 100U; ++i) columns[i] &= 0x30U;
         dots[0] = dots[1] = 0;
@@ -303,6 +314,11 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     result = printer_bidirectional_finish();
 #endif
     if (result) goto done;
+#endif
+#if PRINTER_SMALL53 && PRINTER_PAGE_INTERLACE && PRINTER_PAGE_BIDIRECTIONAL
+    os_printf("[SHADOW15_DONE] extra_each=%lu final_CMY=%lu,%lu,%lu ink_unverified\r\n",
+              (unsigned long)extra,(unsigned long)(page.output_dots[0]+extra),
+              (unsigned long)(page.output_dots[1]+extra),(unsigned long)(page.output_dots[2]+extra));
 #endif
     failure_locked = false;
 #if PRINTER_PAGE_REPEAT_SAME_POWER

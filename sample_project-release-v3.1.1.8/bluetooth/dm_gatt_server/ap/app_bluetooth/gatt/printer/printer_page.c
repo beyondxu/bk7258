@@ -286,3 +286,64 @@ int printer_page_small53(const uint8_t *bin, uint32_t length,
                          void *(*allocate)(size_t), void (*release)(void *), void (*yield_cpu)(void)) {
     return prepare_layout(bin, length, cfg, page, allocate, release, yield_cpu, 1U);
 }
+
+/* Append to a freshly rendered V5 band. Restrict the extra drop to a
+ * different section, four traversals away, with the same scan direction.
+ * This exact layout has eight 24-row choices after the first 168 rows. */
+int printer_page_shadow15(const printer_page_t *p, uint32_t origin, unsigned reverse,
+                          uint8_t *out, uint32_t bytes, uint32_t dots[3],
+                          void (*yield_cpu)(void))
+{
+    if (!p || !p->planes || !out || !dots || bytes < PRINTER_PAGE_COLUMNS*100U ||
+        p->width!=819U || p->height!=992U || p->stride!=124U || p->max_delay!=41U ||
+        p->cfg.x_pitch_centi_um!=4388U || p->cfg.reverse_y || p->cfg.first_nozzle>8U ||
+        origin>=p->height || origin%24U || reverse>1U) return -1;
+    printer_map_config_t cfg=p->cfg;
+    if (reverse) cfg.x_direction=-cfg.x_direction;
+    const uint32_t plane=p->stride*p->width;
+    const uint32_t end=origin+192U<p->height ? origin+192U : p->height;
+    for (uint32_t y=origin<168U ? 168U : origin; y<end; y+=8U) {
+        const unsigned block=(y-origin)/24U;
+        for (uint32_t x=0;x<p->width;x+=8U) {
+            unsigned w=p->width-x<8U ? p->width-x : 8U;
+            uint8_t pos[64];
+            unsigned n=0;
+            for (unsigned i=0;i<w;++i) {
+                const uint8_t *b=p->planes+(x+i)*p->stride+y/8U;
+                unsigned bits=b[0]&b[plane]&b[2U*plane];
+                while (bits) {
+                    unsigned j=__builtin_clz(bits)-24U;
+                    pos[n++]=(uint8_t)(8U*i+j);
+                    bits&=~(0x80U>>j);
+                }
+            }
+            if (n<4U*w) continue; /* at least half the tile must be CMY black */
+            unsigned quota=n*15U/100U;
+            /* Same permutation for each appearance of this tile. */
+            uint32_t seed=(x+1U)*0x85ebca6bU ^ (y+1U)*0xc2b2ae35U;
+            for (unsigned k=0;k<quota;++k) {
+                seed=seed*1664525U+1013904223U;
+                unsigned pick=((seed>>16)*n)>>16;
+                unsigned v=pos[pick];
+                pos[pick]=pos[--n];
+                uint32_t px=x+(v>>3), py=y+(v&7U);
+                printer_interlace_choices_t choices=printer_interlace_choices(
+                    cfg.first_nozzle+py%24U,24U,8U);
+                unsigned primary=printer_interlace_block(px,py,&choices);
+                if ((primary^4U)!=block) continue;
+                for (unsigned c=0;c<3;++c) {
+                    printer_map_route_t rt;
+                    if (printer_map_route(c,py-origin,&cfg,&rt) ||
+                        rt.delay_columns>41U || rt.slot>=100U) return -1;
+                    uint32_t dx=160U+(reverse?p->width-1U-px:px)+rt.delay_columns;
+                    uint8_t *dst=out+dx*100U+rt.slot;
+                    if (*dst & rt.mask) return -1;
+                    *dst|=(uint8_t)rt.mask;
+                    ++dots[c];
+                }
+            }
+        }
+        if (yield_cpu && (y&31U)==0U) yield_cpu();
+    }
+    return 0;
+}

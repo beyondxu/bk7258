@@ -15,6 +15,8 @@ typedef struct {
     uint32_t source_dots[3], output_dots[3];
     printer_map_config_t cfg;
 } printer_page_t;
+int printer_page_shadow15(const printer_page_t *, uint32_t, unsigned, uint8_t *,
+                          uint32_t, uint32_t [3], void (*)(void));
 void printer_page_dark25(printer_page_t *page, void (*yield_cpu)(void));
 int printer_page_prepare(const uint8_t *bin, uint32_t length,
                          const printer_map_config_t *cfg, printer_page_t *page,
