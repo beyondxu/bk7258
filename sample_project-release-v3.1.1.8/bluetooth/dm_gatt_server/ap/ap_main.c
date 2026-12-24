@@ -388,7 +388,7 @@ static void app_printer_task_entry(void *arg) {
         os_printf("[SYS] APP_SERVICE_BLACK_YELLOW_V1 margin_each=%lu print_steps=%lu span=%lu service_head_OFF black_then_yellow\r\n",
                   (unsigned long)PRINTER_SERVICE_MARGIN_STEPS, (unsigned long)PRINTER_SERVICE_BASE_STEPS, (unsigned long)PRINTER_SERVICE_SPAN_STEPS);
 #else
-        os_printf("[SYS] APP_SERVICE_CMY_PAD_PRESPRAY DUAL_SMALL_F557BAB_V1 pitch=3000 step_us=120 column_us=720 interlace=0 requires_HC_prespray_58us_pad32 margin_each=%lu print_steps=%lu span=%lu actual_APP_CMY bands_24 alternating_direction page_full_visits2_then_print_range_visits1 then_load_steps=%u\r\n",
+        os_printf("[SYS] APP_SERVICE_CMY_PAD_PRESPRAY DUAL_SMALL_90_V2 start_us=1000 ramp_steps=400 pitch=3000 step_us=90 column_us=540 interlace=0 requires_HC_prespray_58us_pad32 margin_each=%lu print_steps=%lu span=%lu actual_APP_CMY bands_24 alternating_direction page_full_visits2_then_print_range_visits1 then_load_steps=%u\r\n",
                   (unsigned long)PRINTER_SERVICE_MARGIN_STEPS, (unsigned long)PRINTER_SERVICE_BASE_STEPS, (unsigned long)PRINTER_SERVICE_SPAN_STEPS, PRINTER_PAGE_PRELOAD_STEPS);
 #endif
 #elif PRINTER_BLACK_PREFIX
