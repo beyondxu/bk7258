@@ -90,12 +90,19 @@ static int render_band(const printer_page_t *page, uint32_t first_row, uint32_t 
     if (interlace && (192U % rows || first_row % rows || page->cfg.reverse_y)) return -1;
     const uint32_t nozzle_rows = interlace ? 192U : rows;
     printer_map_config_t cfg = page->cfg;
+    /* Mode 2 retains the legacy raster but routes on the physical 435/53 grid. */
+    const unsigned split = interlace == 2U;
+    if (split) {
+        if (page->width != 1119U || page->height != 992U || rows != 24U ||
+            cfg.x_pitch_centi_um != 3000U || reverse > 1U) return -1;
+        cfg.x_pitch_centi_um = 4388U;
+    }
     if (reverse) cfg.x_direction = -cfg.x_direction;
     /* Scatter only the requested rows instead of visiting192 rows for every
      * output column. Route validation completes before mutating the output. */
     for (uint32_t ch=0;ch<3;++ch) for (uint32_t row=0;row<nozzle_rows;++row) {
         printer_map_route_t route;
-        if (printer_map_route(ch,row,&cfg,&route) || page->width+route.delay_columns>PRINTER_PAGE_COLUMNS) return -1;
+        if (printer_map_route(ch,row,&cfg,&route) || (split ? route.delay_columns > 41U : page->width+route.delay_columns>PRINTER_PAGE_COLUMNS)) return -1;
     }
     memset(columns,0,PRINTER_PAGE_COLUMNS*100U); memset(dots,0,3U*sizeof(*dots));
     uint32_t active_rows = page->height - first_row;
@@ -123,7 +130,15 @@ static int render_band(const printer_page_t *page, uint32_t first_row, uint32_t 
             const uint8_t *source = plane + y / 8U;
             for (uint32_t x = 0; x < page->width; ++x, source += page->stride) {
                 unsigned pixels = *source & mask;
-                const uint32_t base_x = reverse ? page->width - 1U - x : x;
+                uint32_t base_x = reverse ? page->width - 1U - x : x;
+                if (split) {
+                    /* Round once before mirroring, even at ties. Opposite scans
+                     * select complementary half-columns. 160+818+41=1019. */
+                    uint32_t half = (x * 1637U + 559U) / 1118U;
+                    if (reverse) half = 1637U - half;
+                    if (half & 1U) continue;
+                    base_x = 160U + half / 2U;
+                }
                 while (pixels) {
                     const uint32_t i = (uint32_t)__builtin_clz(pixels) - 24U - bit_offset;
                     pixels &= ~(0x80U >> (bit_offset + i));
@@ -160,6 +175,14 @@ int printer_page_render_interlaced_band(const printer_page_t *page, uint32_t fir
                         uint32_t dots[3], void (*yield_cpu)(void)) {
     if (reverse > 1U) return -1;
     return render_band(page,first_row,rows,reverse,1U,columns,column_bytes,scratch,scratch_bytes,dots,yield_cpu);
+}
+
+int printer_page_render_split_band(const printer_page_t *page, uint32_t first_row, uint32_t rows,
+                        unsigned reverse, uint8_t *columns, uint32_t column_bytes,
+                        uint8_t *scratch, uint32_t scratch_bytes,
+                        uint32_t dots[3], void (*yield_cpu)(void)) {
+    if (reverse > 1U) return -1;
+    return render_band(page,first_row,rows,reverse,2U,columns,column_bytes,scratch,scratch_bytes,dots,yield_cpu);
 }
 
 int printer_page_render(const printer_page_t *page, uint32_t swath,

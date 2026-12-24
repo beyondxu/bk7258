@@ -128,7 +128,8 @@
 #endif
 /* Normal pages distribute dots among the eligible S sections. */
 #ifndef PRINTER_PAGE_INTERLACE
-#define PRINTER_PAGE_INTERLACE 0 /* f557bab uses fixed 24-row bands */
+#define PRINTER_PAGE_INTERLACE 1
+#define PRINTER_SPLIT_X_V8 1
 #endif
 #ifndef PRINTER_PAGE_ONLY_SWATH
 #define PRINTER_PAGE_ONLY_SWATH (-1) /* diagnostic covers all physical rows */

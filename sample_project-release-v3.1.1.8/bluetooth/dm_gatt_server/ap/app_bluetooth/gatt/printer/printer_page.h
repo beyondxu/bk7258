@@ -45,6 +45,10 @@ int printer_page_render_interlaced_band(const printer_page_t *page, uint32_t fir
                         unsigned reverse, uint8_t *columns, uint32_t column_bytes,
                         uint8_t *scratch, uint32_t scratch_bytes,
                         uint32_t dots[3], void (*yield_cpu)(void));
+int printer_page_render_split_band(const printer_page_t *page, uint32_t first_row, uint32_t rows,
+                        unsigned reverse, uint8_t *columns, uint32_t column_bytes,
+                        uint8_t *scratch, uint32_t scratch_bytes,
+                        uint32_t dots[3], void (*yield_cpu)(void));
 int printer_page_render(const printer_page_t *page, uint32_t swath,
                         uint8_t *columns, uint32_t column_bytes,
                         uint8_t *scratch, uint32_t scratch_bytes,

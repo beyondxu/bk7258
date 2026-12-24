@@ -213,6 +213,15 @@ static int printer_execute_buffered_scan(const uint8_t*columns,uint8_t direction
  s_buf_target=printer_buffered_print_span();
  s_buf_lead=(s_buf_target*PRINTER_CANVAS_STEP_US-
              (PRINTER_CANVAS_COLUMNS-1U)*PRINTER_CANVAS_COLUMN_US)/(2U*PRINTER_CANVAS_STEP_US);
+#if PRINTER_SPLIT_X_V8
+ /* Each direction starts a quarter column early. Round to nearest
+  * motor step, giving about half a column separation on the paper. */
+ if(columns) {
+  int32_t spare=(int32_t)s_buf_target*53 - 1179*435;
+  if(spare < 2*53*(PRINTER_CANVAS_RAMP_STEPS+53)){result=-14;goto stop;}
+  s_buf_lead=(uint32_t)((spare+53)/106-2);
+ }
+#endif
  s_buf_period=printer_buffered_period(0U);s_buf_last_irq=(uint32_t)bk_aon_rtc_get_us();
  __sync_synchronize();
  uint32_t begin=s_buf_last_irq;unsigned saw_low=0;

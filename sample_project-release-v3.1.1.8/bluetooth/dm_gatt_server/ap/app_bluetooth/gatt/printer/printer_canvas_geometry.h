@@ -1,19 +1,15 @@
 #ifndef PRINTER_CANVAS_GEOMETRY_H
 #define PRINTER_CANVAS_GEOMETRY_H
 #include "printer_service_geometry.h"
-/* Reproduce f557bab raster and clock ratio on the current carriage.
- * 504/84 = 6 motor steps per column. The legacy mapping uses a
- * nominal 30 um pitch. Actual width depends on mechanical calibration. */
-#define PRINTER_CANVAS_STEP_US 84U
+/* V8 legacy raster pitch. Physical routing uses 4388 in each half sweep. */
+/* 435 us rounds 525 us * 53 / 64, preserving the horizontal dot pitch. */
+#define PRINTER_CANVAS_STEP_US 53U
 #define PRINTER_CANVAS_BLANK_STEP_US 68U
 #define PRINTER_CANVAS_STEP_HIGH_US 27U
-#define PRINTER_CANVAS_COLUMN_US 504U
+#define PRINTER_CANVAS_COLUMN_US 435U
 #define PRINTER_PAGE_TURN_HOLD_US 200064U
 #define PRINTER_CANVAS_X_PITCH_CENTI_UM 3000U
 #define PRINTER_CANVAS_COLUMNS 1180U
-#if PRINTER_CANVAS_COLUMN_US != 6U * PRINTER_CANVAS_STEP_US || PRINTER_CANVAS_COLUMN_US < 500U
-#error V7 requires six steps per column and HC32 normal timing
-#endif
 #if PRINTER_CANVAS_STEP_HIGH_US >= PRINTER_CANVAS_STEP_US || \
     PRINTER_CANVAS_STEP_HIGH_US >= PRINTER_CANVAS_BLANK_STEP_US || \
     PRINTER_CANVAS_STEP_HIGH_US >= PRINTER_FULL_TRAVEL_STEP_US || \

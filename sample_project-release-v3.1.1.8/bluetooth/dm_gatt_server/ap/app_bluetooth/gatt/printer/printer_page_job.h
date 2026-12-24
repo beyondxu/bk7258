@@ -209,10 +209,25 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     }
 #endif
 #endif
+#if PRINTER_SPLIT_X_V8
+#if !PRINTER_PAGE_BIDIRECTIONAL || !PRINTER_PAGE_INTERLACE || PRINTER_PAGE_ONLY_SWATH >= 0 || PRINTER_CANVAS_STEP_US != 53 || PRINTER_CANVAS_COLUMN_US != 435
+#error V8 needs a full bidirectional interlaced 53/435 page
+#endif
+    uint32_t emitted[3]={0}, scans=0;
+    os_printf("[SPLIT_X8] bands=42 scans=84 route_pitch=4388 sync_advance_steps=2 no_repeat\r\n");
+#endif
     for (uint32_t strip = 0; strip < bands; ++strip) {
         if (PRINTER_PAGE_ONLY_SWATH >= 0 && strip != (uint32_t)PRINTER_PAGE_ONLY_SWATH) continue;
+#if PRINTER_SPLIT_X_V8
+        const uint8_t start_dir = scan_direction;
+        for (unsigned leg=0; leg<2; ++leg) {
+        if (scan_direction != (start_dir ^ leg)) {result=-7;goto done;}
+#endif
         uint32_t dots[3];
-#if PRINTER_PAGE_INTERLACE
+#if PRINTER_SPLIT_X_V8
+        result = printer_page_render_split_band(&page, strip*24U, 24U, !scan_direction,
+                  columns, PRINTER_PAGE_COLUMNS*100U, scratch, page.width*72U, dots, printer_map_yield_cpu);
+#elif PRINTER_PAGE_INTERLACE
         result = printer_page_render_interlaced_band(&page, strip * PRINTER_PAGE_BAND_ROWS,
                      PRINTER_PAGE_BAND_ROWS,
 #if PRINTER_PAGE_BIDIRECTIONAL
@@ -275,6 +290,11 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
             if(pass_dots)printer_prespray_note_ink();
 #endif
         }
+#if PRINTER_SPLIT_X_V8
+        ++scans;
+        for (unsigned c=0;c<3;++c) emitted[c]+=dots[c];
+        } /* feed only after both directions */
+#endif
         if (PRINTER_PAGE_ONLY_SWATH < 0 && strip + 1U < bands) {
             uint32_t sent = 0;
             failure_locked = true;
@@ -299,6 +319,13 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     result = printer_bidirectional_finish();
 #endif
     if (result) goto done;
+#endif
+#if PRINTER_SPLIT_X_V8
+    int match = scans==84U && emitted[0]==page.output_dots[0] &&
+                emitted[1]==page.output_dots[1] && emitted[2]==page.output_dots[2];
+    os_printf("[SPLIT_X8_DONE] scans=%lu CMY=%lu,%lu,%lu match=%d ink_unverified\r\n",
+        (unsigned long)scans,(unsigned long)emitted[0],(unsigned long)emitted[1],(unsigned long)emitted[2],match);
+    if(!match){result=-6;goto done;}
 #endif
     failure_locked = false;
 #if PRINTER_PAGE_REPEAT_SAME_POWER
