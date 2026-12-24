@@ -194,7 +194,9 @@ static int printer_execute_buffered_scan(const uint8_t*columns,uint8_t direction
  uint32_t upload_us=0U;
  if(columns){
   const uint64_t upload_start=bk_aon_rtc_get_us();
-  if(tph_line_prepare(columns,PRINTER_CANVAS_COLUMN_US,&ticket)!=BK_OK){result=-13;goto stop;}
+  /* Preserve six steps per column at every trial speed. */
+  const uint32_t column_us=page_scan?6U*cruise_step_us:PRINTER_CANVAS_COLUMN_US;
+  if(tph_line_prepare(columns,column_us,&ticket)!=BK_OK){result=-13;goto stop;}
   upload_us=(uint32_t)(bk_aon_rtc_get_us()-upload_start);
   armed=1;
  }

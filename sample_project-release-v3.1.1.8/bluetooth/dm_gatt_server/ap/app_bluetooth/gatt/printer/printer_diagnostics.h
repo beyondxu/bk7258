@@ -1,3 +1,4 @@
+#define PRINTER_V14_SWEEP 1 /* diagnostic build: six image strokes only */
 #ifndef PRINTER_DIAGNOSTICS_H
 #define PRINTER_DIAGNOSTICS_H
 

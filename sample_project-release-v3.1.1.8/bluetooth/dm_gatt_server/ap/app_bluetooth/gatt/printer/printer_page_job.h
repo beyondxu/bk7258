@@ -165,7 +165,13 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     result = printer_build_black_prefix(&page, black_columns, scratch);
     if (result) goto done;
 #endif
+#if PRINTER_V14_SWEEP
+    if(page.width!=1119U || page.height!=992U){result=-6;goto done;}
+    const uint32_t bands=6U;
+    os_printf("[SWEEP14] sample_y=288 rows=24 pairs=3 no_full_photo\r\n");
+#else
     const uint32_t bands = (page.height + PRINTER_PAGE_BAND_ROWS - 1U) / PRINTER_PAGE_BAND_ROWS;
+#endif
     os_printf("[PAGE_BAND_PLAN] rows=%u bands=%lu base_feed_192=%u cumulative_fractional_feed no_duplicate_pixels\r\n",
               (unsigned)PRINTER_PAGE_BAND_ROWS, (unsigned long)bands, (unsigned)PRINTER_PAGE_FEED_STEPS);
 #if PRINTER_PAGE_INTERLACE
@@ -212,8 +218,14 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     for (uint32_t strip = 0; strip < bands; ++strip) {
         if (PRINTER_PAGE_ONLY_SWATH >= 0 && strip != (uint32_t)PRINTER_PAGE_ONLY_SWATH) continue;
         uint32_t dots[3];
+#if PRINTER_V14_SWEEP
+        const uint32_t source_y=288U;
+        const uint32_t step_us=144U+12U*(strip/2U);
+#else
+        const uint32_t source_y=strip*PRINTER_PAGE_BAND_ROWS;
+#endif
 #if PRINTER_PAGE_INTERLACE
-        result = printer_page_render_interlaced_band(&page, strip * PRINTER_PAGE_BAND_ROWS,
+        result = printer_page_render_interlaced_band(&page, source_y,
                      PRINTER_PAGE_BAND_ROWS,
 #if PRINTER_PAGE_BIDIRECTIONAL
                      !scan_direction,
@@ -224,11 +236,11 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
 #else
 #if PRINTER_PAGE_BIDIRECTIONAL
         if (!scan_direction)
-            result = printer_page_render_band_reverse(&page, strip * PRINTER_PAGE_BAND_ROWS, PRINTER_PAGE_BAND_ROWS, columns,
+            result = printer_page_render_band_reverse(&page, source_y, PRINTER_PAGE_BAND_ROWS, columns,
                                     PRINTER_PAGE_COLUMNS * 100U, scratch, page.width * 72U, dots, printer_map_yield_cpu);
         else
 #endif
-        result = printer_page_render_band(&page, strip * PRINTER_PAGE_BAND_ROWS, PRINTER_PAGE_BAND_ROWS, columns, PRINTER_PAGE_COLUMNS * 100U,
+        result = printer_page_render_band(&page, source_y, PRINTER_PAGE_BAND_ROWS, columns, PRINTER_PAGE_COLUMNS * 100U,
                                     scratch, page.width * 72U, dots, printer_map_yield_cpu);
 #endif
         if (result) goto done;
@@ -240,7 +252,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
                   (unsigned long)printer_crc32(columns, PRINTER_PAGE_COLUMNS * 100U));
 #endif
         os_printf("[PAGE_SWATH] index=%lu/%lu y=%lu dots_CMY=%lu,%lu,%lu\r\n",
-                  (unsigned long)(strip + 1U), (unsigned long)bands, (unsigned long)(strip * PRINTER_PAGE_BAND_ROWS),
+                  (unsigned long)(strip + 1U), (unsigned long)bands, (unsigned long)(source_y),
                   (unsigned long)dots[0], (unsigned long)dots[1], (unsigned long)dots[2]);
         if (PRINTER_PAGE_ONLY_SWATH >= 0 && !(dots[0] || dots[1] || dots[2])) {
             os_printf("[PAGE_ISOLATE_EMPTY] no_motion\r\n"); result = -6; goto done;
@@ -263,7 +275,15 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
                       (unsigned long)(strip + 1U), group + 1U, groups, mask, (unsigned long)pass_dots);
             failure_locked = true;
 #if PRINTER_PAGE_BIDIRECTIONAL
+#if PRINTER_V14_SWEEP
+            if(!pass_dots){result=-6;goto done;}
+            os_printf("[SWEEP14] pair=%u leg=%u dir=%s step_us=%u column_us=%u\r\n",
+                (unsigned)(strip/2+1),(unsigned)(strip%2+1),scan_direction?"RIGHT":"LEFT",
+                (unsigned)step_us,(unsigned)(6U*step_us));
+            result=printer_execute_buffered_scan(data,scan_direction,step_us,true);
+#else
             result = printer_execute_bidirectional_line(pass_dots ? data : NULL, scan_direction);
+#endif
             if (!result) scan_direction = s_bidi_right?0U:1U;
 #elif PRINTER_PAGE_REPEAT_SAME_POWER
             result = printer_execute_same_power_repeat(data);
@@ -280,8 +300,16 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
             failure_locked = true;
             if (tph_mcu_set_head_power(0) != BK_OK) { result = -8; goto done; }
             /* Difference of cumulative floors prevents rounding drift at small feeds. */
+#if PRINTER_V14_SWEEP
+            /* Band positions 0,1,3,4,6,7 leave a blank band between pairs. */
+            const uint32_t from=strip+strip/2U, to=strip+1U+(strip+1U)/2U;
+            for(uint32_t pos=from;pos<to;++pos){
+            sent=0;
+            const uint32_t feed_steps=(pos+1U)*PRINTER_PAGE_FEED_STEPS/8U-pos*PRINTER_PAGE_FEED_STEPS/8U;
+#else
             const uint32_t feed_steps = (uint32_t)(((uint64_t)(strip + 1U) * PRINTER_PAGE_BAND_ROWS * PRINTER_PAGE_FEED_STEPS) / 192U
                                       - ((uint64_t)strip * PRINTER_PAGE_BAND_ROWS * PRINTER_PAGE_FEED_STEPS) / 192U);
+#endif
 #if PRINTER_PAGE_BIDIRECTIONAL
             result = printer_bidirectional_feed(feed_steps, PRINTER_PAGE_FEED_DIRECTION, &sent);
 #else
@@ -290,6 +318,9 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
             os_printf("[PAGE_FEED] after=%lu pulses=%lu/%u result=%d distance_unverified\r\n",
                       (unsigned long)(strip + 1U), (unsigned long)sent, (unsigned)feed_steps, result);
             if (result != BK_OK || sent != feed_steps) { result = -10; goto done; }
+#if PRINTER_V14_SWEEP
+            }
+#endif
         }
     }
 #if PRINTER_PAGE_BIDIRECTIONAL
