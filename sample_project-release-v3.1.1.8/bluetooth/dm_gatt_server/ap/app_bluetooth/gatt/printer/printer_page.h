@@ -19,6 +19,9 @@ typedef struct {
     int16_t remaining[992][3];
     uint8_t row[100][6];
 } page_rows_t;
+typedef struct { uint8_t bits[519][124]; } gap11_t;
+unsigned gap11_plan(const printer_page_t *,page_rows_t *,gap11_t *,void (*)(void));
+int gap11_apply(const printer_page_t *,const gap11_t *,unsigned,unsigned,uint8_t *,uint32_t [3]);
 int page_rows_begin(page_rows_t *, const printer_page_t *, void (*)(void));
 int page_rows_count(page_rows_t *, unsigned, const uint8_t *);
 void printer_page_dark25(printer_page_t *page, void (*yield_cpu)(void));

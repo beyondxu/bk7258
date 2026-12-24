@@ -340,3 +340,63 @@ int page_rows_count(page_rows_t *a, unsigned origin, const uint8_t *columns)
     }
     return 0;
 }
+
+/* Among the 1638 nominal half-columns, only use gaps flanked by two
+ * composite black pixels. Select one candidate in each complete group
+ * of three per row, with a changing phase to avoid fixed stripes. */
+static unsigned split_grid(unsigned x){return (x*1637U+559U)/1118U;}
+static unsigned composite(const printer_page_t *p,unsigned x,unsigned y){
+    unsigned stride=p->width*p->stride;
+    const uint8_t *v=p->planes+x*p->stride+y/8;
+    return v[0]&v[stride]&v[2*stride]&(128U>>(y%8));
+}
+unsigned gap11_plan(const printer_page_t *p,page_rows_t *a,gap11_t *g,void (*yield_cpu)(void)){
+    memset(g,0,sizeof(*g));
+    unsigned total=0;
+    for(unsigned y=0;y<992;++y){
+        unsigned candidates[3],n=0;
+        uint32_t state=0x9372bdefU ^ ((y+1U)*0x9e3779b1U);
+        for(unsigned x=0;x<1118;++x){
+            unsigned q=split_grid(x);
+            if(split_grid(x+1)!=q+2 || !composite(p,x,y) || !composite(p,x+1,y))continue;
+            candidates[n++]=q-x;
+            if(n!=3)continue;
+            state=state*1664525U+1013904223U;
+            unsigned gap=candidates[(state>>16)%3];
+            g->bits[gap][y/8]|=128U>>(y%8);
+            for(unsigned c=0;c<3;++c)++a->remaining[y][c];
+            ++total;
+            n=0;
+        }
+        if(yield_cpu && y%128==127)yield_cpu();
+    }
+    return total;
+}
+
+int gap11_apply(const printer_page_t *p,const gap11_t *g,unsigned origin,unsigned reverse,
+                uint8_t *columns,uint32_t dots[3]){
+    if(origin>=992 || origin%24 || reverse>1)return -1;
+    printer_map_config_t cfg=p->cfg;
+    cfg.x_pitch_centi_um=4388;
+    if(reverse)cfg.x_direction=-cfg.x_direction;
+    for(unsigned r=0;r<192 && origin+r<992;++r){
+        unsigned y=origin+r, eligible=y/24+1;
+        printer_interlace_choices_t choices=printer_interlace_choices(cfg.first_nozzle+y%24,24,eligible<8?eligible:8);
+        printer_map_route_t rt[3];
+        for(unsigned c=0;c<3;++c)
+            if(printer_map_route(c,r,&cfg,&rt[c]) || rt[c].slot>=100 || rt[c].delay_columns>41)return -1;
+        for(unsigned x=0;x<1118;++x){
+            unsigned q=split_grid(x);
+            if(split_grid(x+1)!=q+2 || !(g->bits[q-x][y/8]&(128U>>(y%8))))continue;
+            unsigned half=reverse?1637-(q+1):q+1;
+            if((half&1U) || printer_interlace_block(q+1,y,&choices)!=r/24)continue;
+            for(unsigned c=0;c<3;++c){
+                uint8_t *v=columns+(160+half/2+rt[c].delay_columns)*100+rt[c].slot;
+                if(*v&rt[c].mask)return -1;
+                *v|=rt[c].mask;
+                ++dots[c];
+            }
+        }
+    }
+    return 0;
+}

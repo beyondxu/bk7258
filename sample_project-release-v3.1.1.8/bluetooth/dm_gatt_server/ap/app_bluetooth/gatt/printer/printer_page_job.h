@@ -153,13 +153,19 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     if (result) { printer_page_release(&page, printer_map_psram_free); return result; }
 #endif
 #if PRINTER_SPLIT_X_V8
+    gap11_t *gaps=printer_map_psram_alloc(sizeof(*gaps));
     page_rows_t *audit=printer_map_psram_alloc(sizeof(*audit));
-    if (!audit || page_rows_begin(audit,&page,printer_map_yield_cpu)) {
+    if (!gaps || !audit || page_rows_begin(audit,&page,printer_map_yield_cpu)) {
+        if (gaps) printer_map_psram_free(gaps);
         if (audit) printer_map_psram_free(audit);
         printer_page_release(&page,printer_map_psram_free);
         os_printf("[ROW10] init_failed no_motion\r\n");
         return -6;
     }
+#endif
+#if PRINTER_SPLIT_X_V8
+    unsigned extra=gap11_plan(&page,audit,gaps,printer_map_yield_cpu);
+    os_printf("[GAP11] extra_each=%u max_per_row=173 no_repeat\r\n",extra);
 #endif
     uint8_t *columns = printer_map_psram_alloc(PRINTER_PAGE_COLUMNS * 100U);
     uint8_t *scratch = printer_map_psram_alloc(page.width * 72U);
@@ -264,7 +270,8 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
                   (unsigned long)printer_crc32(columns, PRINTER_PAGE_COLUMNS * 100U));
 #endif
 #if PRINTER_SPLIT_X_V8
-        if (page_rows_count(audit, strip*24U, columns)) {
+        if (gap11_apply(&page,gaps,strip*24U,!scan_direction,columns,dots) ||
+            page_rows_count(audit, strip*24U, columns)) {
             os_printf("[ROW10] invalid_or_extra band=%lu leg=%u\r\n",(unsigned long)strip+1,leg);
             result=-6;goto done;
         }
@@ -345,8 +352,8 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     if (result) goto done;
 #endif
 #if PRINTER_SPLIT_X_V8
-    int match = scans==84U && emitted[0]==page.output_dots[0] &&
-                emitted[1]==page.output_dots[1] && emitted[2]==page.output_dots[2];
+    int match = scans==84U && emitted[0]==page.output_dots[0]+extra &&
+                emitted[1]==page.output_dots[1]+extra && emitted[2]==page.output_dots[2]+extra;
     os_printf("[SPLIT_X8_DONE] scans=%lu CMY=%lu,%lu,%lu match=%d ink_unverified\r\n",
         (unsigned long)scans,(unsigned long)emitted[0],(unsigned long)emitted[1],(unsigned long)emitted[2],match);
     if(!match){result=-6;goto done;}
@@ -375,6 +382,7 @@ done:
     if (black_columns) printer_map_psram_free(black_columns);
 #endif
 #if PRINTER_SPLIT_X_V8
+    printer_map_psram_free(gaps);
     printer_map_psram_free(audit);
 #endif
     if (columns) printer_map_psram_free(columns);

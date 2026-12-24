@@ -13,6 +13,7 @@ fn.argtypes=[C.POINTER(Page),u,u,u,ptr,u,ptr,u,C.POINTER(u),YIELD]
 rng=random.Random(84)
 raw={(c,x,y) for c in range(3) for x in range(1180) for y in (0,249,250,1475)}
 raw.update((c,x,y) for c in range(3) for x in (0,1179) for y in range(1476))
+raw.update((c,x,y) for c in range(3) for x in range(110,420) for y in range(340,460))
 raw.update((rng.randrange(3),rng.randrange(1180),rng.randrange(1476)) for _ in range(90000))
 expected={(c,x*1119//1180,y*992//1476) for c,x,y in raw}
 rc,page=r.prepare(blob(raw),Config(3000,-1,0,0))
@@ -28,10 +29,24 @@ try:
         remaining=expected.copy()
         audit=(C.c_int16*(992*3+300))()
         assert r.lib.page_rows_begin(audit,C.byref(page),YIELD(0))==0
+        gaps=((C.c_uint8*124)*519)()
+        extra=r.lib.gap11_plan(C.byref(page),audit,gaps,YIELD(0))
+        added=set()
+        for q in range(1638):
+            if q in grid: continue
+            x=grid[q-1]
+            assert grid[q+1]==x+1
+            for y in range(992):
+                if gaps[q-1-x][y//8] & (128>>(y%8)):
+                    assert all((c,i,y) in expected for c in range(3) for i in (x,x+1))
+                    added.update((c,q,y) for c in range(3))
+        assert len(added)==3*extra and extra>0
+        assert sum(1 for c,q,y in added if c==0 and y==0)==173
         for scan in range(84):
             rev=first^(scan%2)
             origin=scan//2*24
             assert fn(C.byref(page),origin,24,rev,buf,len(buf),work,len(work),dots,YIELD(0))==0
+            assert r.lib.gap11_apply(C.byref(page),gaps,origin,rev,buf,dots)==0
             if scan==0:
                 broken=type(audit).from_buffer_copy(audit)
                 k=next(i for i,b in enumerate(buf) if b)
@@ -59,12 +74,16 @@ try:
                     col=data.find(b'\1')
                     while col>=0:
                         q=2*(col-rt.delay_columns-160)
-                        x=grid[1637-q if rev else q]
-                        remaining.remove((c,x,origin+row))
+                        h=1637-q if rev else q
+                        if h in grid:
+                            remaining.remove((c,grid[h],origin+row))
+                        else:
+                            added.remove((c,h,origin+row))
                         found[c]+=1
                         col=data.find(b'\1',col+1)
             assert found==list(dots) and sum(found)==sum(b.bit_count() for b in payload)
-        assert not remaining
+        assert not remaining and not added
+        print("extra_each",extra)
         print('PASS start_reverse',first,'84 scans, exact once:',len(expected))
 finally:
     r.close(page)
