@@ -240,7 +240,6 @@ static int32_t bk_gatts_cb (bk_gatts_cb_event_t event, bk_gatt_if_t gatts_if, bk
     ble_err_t ret = 0;
     dm_gatt_app_env_t *common_env_tmp = NULL;
     dm_gatts_app_env_t *app_env_tmp = NULL;
-    gatt_logi("~~~event=%d\n",event);
     switch (event)
     {
     case BK_GATTS_REG_EVT:

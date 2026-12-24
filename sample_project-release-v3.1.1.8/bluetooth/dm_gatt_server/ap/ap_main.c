@@ -343,10 +343,7 @@ static void app_printer_task_entry(void *arg) {
     os_printf("[PRINTER_LINK_STATE] ready=%u selftest_attempts=%d printing=%s\r\n",
               (unsigned)link_ready, retry, link_ready ? "ALLOWED" : "BLOCKED");
 #if PRINTER_SERVICE_PRINT && PRINTER_PRESPRAY
-    os_printf("[PRINTER_MOTION_PLAN] boot_seek_cap=%u boot_pad_advance_steps=%u page_short_rounds=%u page_short_steps=%u page_short_step_us=%u page_pad_advance_steps=%u print_step_us=%u print_column_us=%u full_travel_step_us=%u\r\n",
-              PRINTER_OC3_PREP_SEARCH_STEPS, PRINTER_PAD_ADVANCE_STEPS,
-              PRINTER_PAGE_SHORT_ROUNDS, PRINTER_STARTUP_WIPE_STEPS, PRINTER_PAGE_SHORT_STEP_US,
-              PRINTER_PAGE_PAD_ADVANCE_STEPS, PRINTER_CANVAS_STEP_US, PRINTER_CANVAS_COLUMN_US, PRINTER_FULL_TRAVEL_STEP_US);
+    os_printf("[DRY15] boot_reference_only APP_trigger_one_pair_per_job head_OFF feed=0\r\n");
 #endif
     if (!link_ready) {
         os_printf("[SYS] Check HC32 link before printing.\r\n");
@@ -388,8 +385,7 @@ static void app_printer_task_entry(void *arg) {
         os_printf("[SYS] APP_SERVICE_BLACK_YELLOW_V1 margin_each=%lu print_steps=%lu span=%lu service_head_OFF black_then_yellow\r\n",
                   (unsigned long)PRINTER_SERVICE_MARGIN_STEPS, (unsigned long)PRINTER_SERVICE_BASE_STEPS, (unsigned long)PRINTER_SERVICE_SPAN_STEPS);
 #else
-        os_printf("[SYS] APP_SERVICE_CMY_PAD_PRESPRAY DUAL_SMALL_F557BAB_V1 pitch=3000 step_us=120 column_us=720 interlace=0 requires_HC_prespray_58us_pad32 margin_each=%lu print_steps=%lu span=%lu actual_APP_CMY bands_24 alternating_direction page_full_visits2_then_print_range_visits1 then_load_steps=%u\r\n",
-                  (unsigned long)PRINTER_SERVICE_MARGIN_STEPS, (unsigned long)PRINTER_SERVICE_BASE_STEPS, (unsigned long)PRINTER_SERVICE_SPAN_STEPS, PRINTER_PAGE_PRELOAD_STEPS);
+        os_printf("[SYS] DUAL_DRY15 job1=53us job2=120us max_jobs=2 no_ink no_feed\r\n");
 #endif
 #elif PRINTER_BLACK_PREFIX
         os_printf("[SYS] APP_BLACK_THEN_YELLOW_V1 one_CMY_black_then_actual_yellow no_repeat\r\n");
