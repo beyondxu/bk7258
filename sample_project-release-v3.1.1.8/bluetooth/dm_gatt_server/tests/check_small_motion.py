@@ -49,8 +49,24 @@ fn=r.lib.printer_page_render_interlaced_band
 u=C.c_uint32
 from map_audit import YIELD
 fn.argtypes=[C.POINTER(Page),u,u,u,C.POINTER(C.c_uint8),u,C.POINTER(C.c_uint8),u,C.POINTER(u),YIELD]
+# Include a mid-dark neutral patch and a fully covered patch.
+points.extend((c,x,y) for c in range(3) for x in range(200,360)
+              for y in range(200,400) if y>=320 or y%2==0)
+raw=blob(points)
+data=(C.c_uint8*len(raw)).from_buffer_copy(raw)
 r.lib.printer_page_small53.argtypes=r.lib.printer_page_prepare.argtypes
 assert r.lib.printer_page_small53(data,len(data),C.byref(cfg),C.byref(page),r.allocate,r.release,r.yield_cpu)==0
+before=list(page.output_dots)
+original={(c,x*819//1180,y*992//1476) for c,x,y in points}
+r.lib.printer_page_dark25.restype=None
+r.lib.printer_page_dark25(C.byref(page),r.yield_cpu)
+expected={(c,x,y) for c in range(3) for x in range(page.width)
+          for y in range(page.height) if get_bit(page,c,x,y)}
+assert original < expected
+for ch in range(3):
+    assert before[ch] < page.output_dots[ch] <= before[ch]*1.25
+    assert sum(c==ch for c,x,y in expected)==page.output_dots[ch]
+print('V5 test patch',before,'->',list(page.output_dots))
 for start in [0,1]:
     seen=set()
     used=set()
@@ -78,5 +94,5 @@ for start in [0,1]:
                 used.add(row)
         assert counts==list(dots)
     assert seen==expected and len(used)==192
-    print('PASS V4 start_reverse',start,'dots',len(seen),'nozzle rows',len(used))
+    print('PASS V5 start_reverse',start,'dots',len(seen),'nozzle rows',len(used))
 r.close(page)

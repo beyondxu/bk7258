@@ -140,7 +140,15 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
         printer_page_release(&page, printer_map_psram_free); return -4;
     }
 #if PRINTER_SMALL53
-    os_printf("[SMALL53] raster=819x992 inset=160 motion=50mm dark25=0 c12=0\r\n");
+    uint32_t before[3];
+    memcpy(before, page.output_dots, sizeof(before));
+    printer_page_dark25(&page, printer_map_yield_cpu);
+    os_printf("[SMALL53] raster=819x992 inset=160 motion=50mm dark25=1 c12=0\r\n");
+    os_printf("[PAGE_DARK25] before_CMY=%lu,%lu,%lu added_CMY=%lu,%lu,%lu max_gain_pct=25 single_pass_bits\r\n",
+              (unsigned long)before[0], (unsigned long)before[1], (unsigned long)before[2],
+              (unsigned long)(page.output_dots[0]-before[0]),
+              (unsigned long)(page.output_dots[1]-before[1]),
+              (unsigned long)(page.output_dots[2]-before[2]));
 #endif
     result = printer_page_transform(&page, PRINTER_PAGE_TRANSFORM, printer_map_yield_cpu);
     if (result) { printer_page_release(&page, printer_map_psram_free); return result; }
