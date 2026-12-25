@@ -11,7 +11,8 @@ static int tph_mcu_set_head_power(unsigned power){assert(!power);return 0;}
 static int printer_waste_seek(unsigned cap){assert(cap==12345);return fail==1?-17:0;}
 static int printer_waste_park_for_preparation(void){s_bidi_at_wiper=true;s_bidi_full_stroke=11254;return 0;}
 static void printer_bidirectional_abort(void){++aborts;}
-static bool printer_link_is_ready(void){return true;}
+static bool link_ok=true;
+static bool printer_link_is_ready(void){return link_ok;}
 static int printer_buffered_leave_wiper(void){s_bidi_at_wiper=false;return 0;}
 static bool printer_panel_shutting_down(void){return fail==2;}
 static unsigned span=10132;
@@ -25,7 +26,14 @@ static int printer_bidirectional_finish(void){s_bidi_at_wiper=true;return 0;}
 #include "../ap/app_bluetooth/gatt/printer/printer_dry17.h"
 int main(void){
  assert(dry17_run()==-7 && !legs);
- assert(!dry17_reference()&&!dry17_run()&&legs==2);
+ assert(!dry17_reference());
+ link_ok=false;assert(dry17_run()==-7);link_ok=true;
+ s_bidi_known=false;assert(dry17_run()==-7);s_bidi_known=true;
+ s_bidi_at_wiper=false;assert(dry17_run()==-7);s_bidi_at_wiper=true;
+ s_bidi_right=true;assert(dry17_run()==-7);s_bidi_right=false;
+ s_bidi_full_stroke=0;assert(dry17_run()==-7);s_bidi_full_stroke=11254;
+ s_buf_active=true;assert(dry17_run()==-7);s_buf_active=false;
+ assert(!legs && !dry17_run() && legs==2);
  assert(!dry17_run()&&legs==4);
  assert(!dry17_run()&&legs==6);
  assert(!dry17_run()&&legs==8);
