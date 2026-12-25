@@ -787,7 +787,7 @@ bk_err_t motor_page_feed_keep_power(uint32_t steps, uint8_t direction, uint32_t 
 static bk_err_t motor_paper_move_keep_power(uint32_t steps, uint8_t direction,
                                             uint32_t *sent, uint32_t limit,
                                             uint32_t start_low, uint32_t cruise_low,
-                                            uint32_t ramp, int (*keep_running)(void)) {
+                                            uint32_t ramp, int (*keep_running)(void), uint8_t retain_phase) {
     if (!sent) return BK_FAIL;
     *sent=0;
     if (!steps || steps>limit || direction>1U) return BK_FAIL;
@@ -809,23 +809,28 @@ static bk_err_t motor_paper_move_keep_power(uint32_t steps, uint8_t direction,
         ++*sent;
         if ((i&31U)==31U) rtos_delay_milliseconds(1);
     }
-    bk_motor_set_state(0,0);
+    if(retain_phase){SET_GPIO_HIGH(PAPER_MOT_EN);} /* nENABLE=1, outputs off */
+    else bk_motor_set_state(0,0);
     return BK_OK;
 }
 
 bk_err_t motor_page_feed_fast_keep_power(uint32_t steps, uint8_t direction, uint32_t *sent) {
-    return motor_paper_move_keep_power(steps,direction,sent,500U,800U,400U,64U,NULL);
+    return motor_paper_move_keep_power(steps,direction,sent,500U,800U,400U,64U,NULL,0);
 }
 /* Loading uses the conservative feed ramp; U4 retains its endpoint phase.
  * Separate from row feed so a loading offset cannot stretch the image. */
 bk_err_t motor_page_load_keep_power(uint32_t steps, uint8_t direction, uint32_t *sent) {
-    return motor_paper_move_keep_power(steps,direction,sent,PRINTER_PAGE_PRELOAD_STEPS,3000U,1000U,250U,NULL);
+    return motor_paper_move_keep_power(steps,direction,sent,PRINTER_PAGE_PRELOAD_STEPS,3000U,1000U,250U,NULL,0);
 }
 
 /* Stop U5 as soon as the concurrently running carriage reports a fault. */
 bk_err_t motor_page_load_keep_power_guarded(uint32_t steps, uint8_t direction,
                                           uint32_t *sent, int (*keep_running)(void)) {
-    return motor_paper_move_keep_power(steps,direction,sent,5000U,3000U,1000U,250U,keep_running);
+    return motor_paper_move_keep_power(steps,direction,sent,5000U,3000U,1000U,250U,keep_running,0);
+}
+
+bk_err_t motor_page_feed_phase(uint32_t steps,uint8_t direction,uint32_t *sent) {
+    return motor_paper_move_keep_power(steps,direction,sent,500U,800U,400U,64U,NULL,1);
 }
 
 bk_err_t motor_carriage_service_leg(uint8_t direction, uint32_t steps, uint32_t *sent) {
