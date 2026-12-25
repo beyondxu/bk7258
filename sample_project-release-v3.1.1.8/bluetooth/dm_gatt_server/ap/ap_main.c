@@ -47,7 +47,7 @@ static const char *s_boot_stage="not_started";
 static int s_boot_code, s_boot_attempts;
 void printer_report_boot(void);
 void printer_report_boot(void){
-    os_printf("[V27_BOOT] ready=%u stage=%s code=%d spi_attempts=%d\r\n",
+    os_printf("[V28_BOOT] ready=%u stage=%s code=%d spi_attempts=%d\r\n",
               (unsigned)s_printer_link_ready,s_boot_stage,s_boot_code,s_boot_attempts);
 }
 bool printer_link_is_ready(void) { return s_printer_link_ready; }
@@ -402,7 +402,7 @@ static void app_printer_task_entry(void *arg) {
         os_printf("[SYS] APP_SERVICE_BLACK_YELLOW_V1 margin_each=%lu print_steps=%lu span=%lu service_head_OFF black_then_yellow\r\n",
                   (unsigned long)PRINTER_SERVICE_MARGIN_STEPS, (unsigned long)PRINTER_SERVICE_BASE_STEPS, (unsigned long)PRINTER_SERVICE_SPAN_STEPS);
 #else
-        os_printf("[SYS] APP_SERVICE_CMY_PAD_PRESPRAY DUAL_V27_PHOTO pitch=3000 step_us=120 column_us=720 interlace=0 requires_HC_prespray_58us_pad32 margin_each=%lu print_steps=%lu span=%lu APP_photo_visible_test_marks bands_24 alternating_direction page_full_visits2_then_print_range_visits1 then_load_steps=%u\r\n",
+        os_printf("[SYS] APP_SERVICE_CMY_PAD_PRESPRAY DUAL_V28_PHOTO pitch=3000 step_us=120 column_us=720 interlace=0 requires_HC_prespray_58us_pad32 margin_each=%lu print_steps=%lu span=%lu APP_photo_visible_test_marks bands_24 alternating_direction page_full_visits2_then_print_range_visits1 then_load_steps=%u\r\n",
                   (unsigned long)PRINTER_SERVICE_MARGIN_STEPS, (unsigned long)PRINTER_SERVICE_BASE_STEPS, (unsigned long)PRINTER_SERVICE_SPAN_STEPS, PRINTER_PAGE_PRELOAD_STEPS);
 #endif
 #elif PRINTER_BLACK_PREFIX

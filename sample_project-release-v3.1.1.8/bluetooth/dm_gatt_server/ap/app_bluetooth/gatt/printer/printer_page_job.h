@@ -1,4 +1,4 @@
-#include "printer_v27.h"
+#include "printer_v28.h"
 #ifndef PRINTER_PRESPRAY
 #define PRINTER_PRESPRAY 0
 #endif
@@ -113,7 +113,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
         os_printf("[PAGE_BLOCKED] reason=%s previous_rc=%d restart_and_restore_origin\r\n",
                   failure_locked?"previous_page":"boot_unavailable",locked_rc);
 #if PRINTER_PRESPRAY
-        os_printf("[V27_STAGE] prespray=%s\r\n",s_prespray_stage);
+        os_printf("[V28_STAGE] prespray=%s\r\n",s_prespray_stage);
 #endif
         return -7;
     }
@@ -192,8 +192,8 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
               (unsigned long)page.output_dots[0], (unsigned long)page.output_dots[1], (unsigned long)page.output_dots[2]);
     if(page.width!=1119||page.height!=992||bands!=42||cfg.first_nozzle||cfg.reverse_y||
        cfg.x_direction!=-1||cfg.x_pitch_centi_um!=3000||PRINTER_PAGE_BAND_ROWS!=24||PRINTER_PAGE_INTERLACE){result=-4;goto done;}
-    v27_plan edge={0};
-    os_printf("[V27_PHOTO] visible_edge_test first_or_3_idle_bands clear=78 step_us=120 column_us=720\r\n");
+    v28_plan edge={0};
+    os_printf("[V28_PHOTO] visible_edge_test pairs=ABBA A=original B=every_active_row clear=78 step_us=120 column_us=720\r\n");
 #if PRINTER_APP_YELLOW_ONLY
 #if PRINTER_YELLOW_S1_REMAP
     os_printf("[APP_YELLOW_PLAN] source_Y=%lu resized_Y=%lu D_mask=30 S1_rows_remapped S3_original no_extra_fires\r\n",
@@ -244,7 +244,16 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
         result = printer_page_render_band(&page, strip * PRINTER_PAGE_BAND_ROWS, PRINTER_PAGE_BAND_ROWS, columns, PRINTER_PAGE_COLUMNS * 100U,
                                     scratch, page.width * 72U, dots, printer_map_yield_cpu);
 #endif
-        if(!result)result=v27_apply(&edge,strip,!scan_direction,columns,dots);
+        v28_plan pass={0};
+        if(!result)result=v28_apply(&pass,strip,!scan_direction,columns,dots);
+        if(!result){
+            for(unsigned ch=0;ch<3;ch++)edge.added[ch]+=pass.added[ch];
+            edge.skipped+=pass.skipped;
+            os_printf("[V28_EDGE] scan=%u mode=%s dir=%s added_CMY=%lu,%lu,%lu skipped=%lu\r\n",
+                      (unsigned)strip+1U,v28_lead(strip)?"B":"A",scan_direction?"R":"L",
+                      (unsigned long)pass.added[0],(unsigned long)pass.added[1],
+                      (unsigned long)pass.added[2],(unsigned long)pass.skipped);
+        }
         if (result) goto done;
 #if PRINTER_APP_YELLOW_ONLY
         for (uint32_t i = 0; i < PRINTER_PAGE_COLUMNS * 100U; ++i) columns[i] &= 0x30U;
@@ -314,7 +323,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
 #endif
     if (result) goto done;
 #endif
-    os_printf("[V27_SUM] added_CMY=%lu,%lu,%lu skipped_no_margin=%lu\r\n",
+    os_printf("[V28_SUM] added_CMY=%lu,%lu,%lu skipped_no_margin=%lu\r\n",
               (unsigned long)edge.added[0],(unsigned long)edge.added[1],(unsigned long)edge.added[2],(unsigned long)edge.skipped);
     failure_locked = false;
 #if PRINTER_PAGE_REPEAT_SAME_POWER
