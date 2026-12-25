@@ -165,6 +165,10 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     result = printer_build_black_prefix(&page, black_columns, scratch);
     if (result) goto done;
 #endif
+#if PRINTER_BUFFERED_LINE && PRINTER_PAGE_BIDIRECTIONAL
+    os_printf("[V20_SPEED] trial=%u step_us=%u column_us=%u steps_per_column=6 interlace=0\r\n",
+              v20_index+1U,v20_step_us(),6U*v20_step_us());
+#endif
     const uint32_t bands = (page.height + PRINTER_PAGE_BAND_ROWS - 1U) / PRINTER_PAGE_BAND_ROWS;
     os_printf("[PAGE_BAND_PLAN] rows=%u bands=%lu base_feed_192=%u cumulative_fractional_feed no_duplicate_pixels\r\n",
               (unsigned)PRINTER_PAGE_BAND_ROWS, (unsigned long)bands, (unsigned)PRINTER_PAGE_FEED_STEPS);
@@ -301,6 +305,10 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     if (result) goto done;
 #endif
     failure_locked = false;
+#if PRINTER_BUFFERED_LINE && PRINTER_PAGE_BIDIRECTIONAL
+    v20_page_done();
+    os_printf("[V20_NEXT] trial=%u step_us=%u next_APP_only\r\n",v20_index+1U,v20_step_us());
+#endif
 #if PRINTER_PAGE_REPEAT_SAME_POWER
     os_printf("[PAGE_REPEAT_DONE] copies=2 feeds=1 head_sessions=1 ink_unverified\r\n");
 #else

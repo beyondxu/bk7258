@@ -2,6 +2,14 @@
 #define PRINTER_BUFFERED_MOTION_H
 #include <driver/timer.h>
 #include "printer_canvas_geometry.h"
+/* Only the page worker advances the speed, after a completed page.
+ * The original lead computation remains exact at all three speeds. */
+#if PRINTER_CANVAS_STEP_US != 120U || PRINTER_CANVAS_COLUMN_US != 6U*PRINTER_CANVAS_STEP_US
+#error V20 requires the original six-step canvas
+#endif
+static unsigned v20_index;
+static unsigned v20_step_us(void){return PRINTER_CANVAS_STEP_US-5U*v20_index;}
+static void v20_page_done(void){if(v20_index<2U)++v20_index;}
 #define PL_MOTOR_TIMER TIMER_ID4
 #define PL_SERVICE_STEP_US 82U
 /* V32: shorten the measured slow endpoint phase; keep cruise and ramps. */
@@ -194,7 +202,7 @@ static int printer_execute_buffered_scan(const uint8_t*columns,uint8_t direction
  uint32_t upload_us=0U;
  if(columns){
   const uint64_t upload_start=bk_aon_rtc_get_us();
-  if(tph_line_prepare(columns,PRINTER_CANVAS_COLUMN_US,&ticket)!=BK_OK){result=-13;goto stop;}
+  if(tph_line_prepare(columns,6U*cruise_step_us,&ticket)!=BK_OK){result=-13;goto stop;}
   upload_us=(uint32_t)(bk_aon_rtc_get_us()-upload_start);
   armed=1;
  }
@@ -262,7 +270,7 @@ stop:
  return result;
 }
 static int printer_execute_buffered_line(const uint8_t*columns,uint8_t direction){
- return printer_execute_buffered_scan(columns,direction,columns?PRINTER_CANVAS_STEP_US:PRINTER_CANVAS_BLANK_STEP_US,true);
+ return printer_execute_buffered_scan(columns,direction,columns?v20_step_us():PRINTER_CANVAS_BLANK_STEP_US,true);
 }
 static inline int printer_execute_buffered_line_at_speed(const uint8_t*columns,uint8_t direction,uint32_t cruise_step_us){
  return printer_execute_buffered_scan(columns,direction,cruise_step_us,false);
