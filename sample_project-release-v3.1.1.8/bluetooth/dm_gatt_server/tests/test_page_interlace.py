@@ -13,8 +13,8 @@ class Interlace(unittest.TestCase):
   u=C.c_uint32; p=C.POINTER(C.c_uint8)
   cls.fn.argtypes=[C.POINTER(Page),u,u,u,p,u,p,u,C.POINTER(u),YIELD]
   cls.r.lib.printer_map_route.argtypes=[u,u,C.POINTER(Config),C.POINTER(Route)]
- def check_image(self,height,dense=False,first=0):
-  width=73; stride=(height+7)//8
+ def check_image(self,height,dense=False,first=0,pitch=4388,width=73):
+  stride=(height+7)//8
   data=(C.c_uint8*(3*width*stride))(); rng=random.Random(height)
   expected=set()
   for ch in range(3):
@@ -22,7 +22,7 @@ class Interlace(unittest.TestCase):
     for y in range(height):
      if dense or rng.randrange(17)==0:
       data[ch*width*stride+x*stride+y//8]|=0x80>>(y%8); expected.add((ch,x,y))
-  cfg=Config(4388,-1,first,0)
+  cfg=Config(pitch,-1,first,0)
   page=Page();page.planes=data;page.width=width;page.height=height;page.stride=stride;page.cfg=cfg
   out=(C.c_uint8*118000)(); scratch=(C.c_uint8*(width*72))(); dots=(C.c_uint32*3)()
   seen=set();sections=set(); counts=[0]*3; assignments={}
@@ -30,7 +30,7 @@ class Interlace(unittest.TestCase):
   for origin in range(0,height,24):
    reverse=(origin//24)%2
    self.assertEqual(self.fn(C.byref(page),origin,24,reverse,out,len(out),scratch,len(scratch),dots,YIELD(0)),0)
-   scan=[0]*3; decoded=0;rcfg=Config(4388,1 if reverse else -1,first,0)
+   scan=[0]*3; decoded=0;rcfg=Config(pitch,1 if reverse else -1,first,0)
    for ch in range(3):
     for row in range(192):
      rt=Route();self.assertEqual(self.r.lib.printer_map_route(ch,row,C.byref(rcfg),C.byref(rt)),0)
@@ -62,6 +62,8 @@ class Interlace(unittest.TestCase):
  def test_boundaries_sparse_and_both_scan_directions(self):
   for height in [1,23,24,25,167,168,169,192,217,401]:
    with self.subTest(height=height):self.check_image(height)
+ def test_v19_full_width_bidirectional(self):
+  self.check_image(193,False,0,3000,1119)
  def test_dense_and_last_eight_nozzle_offset(self):
   self.check_image(289,True);self.check_image(289,True,8)
  def test_reject_invalid_without_output_mutation(self):

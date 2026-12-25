@@ -166,6 +166,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     if (result) goto done;
 #endif
     const uint32_t bands = (page.height + PRINTER_PAGE_BAND_ROWS - 1U) / PRINTER_PAGE_BAND_ROWS;
+    uint32_t scheduled[3]={0};
     os_printf("[PAGE_BAND_PLAN] rows=%u bands=%lu base_feed_192=%u cumulative_fractional_feed no_duplicate_pixels\r\n",
               (unsigned)PRINTER_PAGE_BAND_ROWS, (unsigned long)bands, (unsigned)PRINTER_PAGE_FEED_STEPS);
 #if PRINTER_PAGE_INTERLACE
@@ -239,6 +240,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
                   (unsigned long)(strip + 1U), (unsigned long)dots[2],
                   (unsigned long)printer_crc32(columns, PRINTER_PAGE_COLUMNS * 100U));
 #endif
+        for(unsigned ch=0;ch<3;ch++)scheduled[ch]+=dots[ch];
         os_printf("[PAGE_SWATH] index=%lu/%lu y=%lu dots_CMY=%lu,%lu,%lu\r\n",
                   (unsigned long)(strip + 1U), (unsigned long)bands, (unsigned long)(strip * PRINTER_PAGE_BAND_ROWS),
                   (unsigned long)dots[0], (unsigned long)dots[1], (unsigned long)dots[2]);
@@ -301,6 +303,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     if (result) goto done;
 #endif
     failure_locked = false;
+    os_printf("[PAGE_DOTS] scheduled_CMY=%lu,%lu,%lu ink_unverified\r\n", (unsigned long)scheduled[0], (unsigned long)scheduled[1], (unsigned long)scheduled[2]);
 #if PRINTER_PAGE_REPEAT_SAME_POWER
     os_printf("[PAGE_REPEAT_DONE] copies=2 feeds=1 head_sessions=1 ink_unverified\r\n");
 #else
