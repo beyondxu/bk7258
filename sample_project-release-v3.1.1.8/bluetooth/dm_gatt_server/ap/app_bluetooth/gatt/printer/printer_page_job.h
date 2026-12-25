@@ -1,4 +1,4 @@
-#include "printer_v22.h"
+#include "printer_v23.h"
 #ifndef PRINTER_PRESPRAY
 #define PRINTER_PRESPRAY 0
 #endif
@@ -180,7 +180,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
               (unsigned long)(((uint64_t)page.width*cfg.x_pitch_centi_um+50U)/100U),
               (unsigned long)(((uint64_t)page.height*PRINTER_PAGE_Y_PITCH+50U)/100U));
     if(bands!=42 || page.width!=1119 || page.height!=992 || PRINTER_PAGE_BAND_ROWS!=24){result=-4;goto done;}
-    os_printf("[V22_DIRECTION] APP_trigger_only CMY200 scans=1,12 bidi=23..28 right=30..35 left=37..42 step_us=120 column_us=720\r\n");
+    os_printf("[V23_PAIRS] APP_trigger_only C_C_CMY_CMY top=ABAB bottom=BABA A=fixed24 B=spread192 step_us=120 column_us=720\r\n");
 #if PRINTER_APP_YELLOW_ONLY
 #if PRINTER_YELLOW_S1_REMAP
     os_printf("[APP_YELLOW_PLAN] source_Y=%lu resized_Y=%lu D_mask=30 S1_rows_remapped S3_original no_extra_fires\r\n",
@@ -212,16 +212,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     for (uint32_t strip = 0; strip < bands; ++strip) {
         if (PRINTER_PAGE_ONLY_SWATH >= 0 && strip != (uint32_t)PRINTER_PAGE_ONLY_SWATH) continue;
         uint32_t dots[3];
-        int wanted=v22_direction(strip);
-        if(wanted>=0 && scan_direction!=wanted){
-            /* One guarded blank reposition only. No feed and no SYNC. */
-            if(tph_mcu_set_head_power(0)!=BK_OK){result=-8;goto done;}
-            result=printer_execute_bidirectional_line(NULL,scan_direction);
-            if(result)goto done;
-            scan_direction=s_bidi_right?0U:1U;
-            if(scan_direction!=wanted){result=-7;goto done;}
-        }
-        result=v22_band(strip,!scan_direction,columns,dots);
+        result=v23_band(strip,!scan_direction,columns,dots);
         if (result) goto done;
 #if PRINTER_APP_YELLOW_ONLY
         for (uint32_t i = 0; i < PRINTER_PAGE_COLUMNS * 100U; ++i) columns[i] &= 0x30U;
