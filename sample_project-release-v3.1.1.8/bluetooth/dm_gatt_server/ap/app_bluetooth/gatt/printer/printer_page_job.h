@@ -1,4 +1,4 @@
-#include "printer_v26.h"
+#include "printer_v27.h"
 #ifndef PRINTER_PRESPRAY
 #define PRINTER_PRESPRAY 0
 #endif
@@ -113,7 +113,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
         os_printf("[PAGE_BLOCKED] reason=%s previous_rc=%d restart_and_restore_origin\r\n",
                   failure_locked?"previous_page":"boot_unavailable",locked_rc);
 #if PRINTER_PRESPRAY
-        os_printf("[V26_STAGE] prespray=%s\r\n",s_prespray_stage);
+        os_printf("[V27_STAGE] prespray=%s\r\n",s_prespray_stage);
 #endif
         return -7;
     }
@@ -187,7 +187,13 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
               (unsigned long)(((uint64_t)page.width*cfg.x_pitch_centi_um+50U)/100U),
               (unsigned long)(((uint64_t)page.height*PRINTER_PAGE_Y_PITCH+50U)/100U));
     if(bands!=42 || page.width!=1119 || page.height!=992 || PRINTER_PAGE_BAND_ROWS!=24){result=-4;goto done;}
-    os_printf("[V26_INTERVAL] APP_trigger_only C_M_Y pairs=ABBA first_only=1 blank_between=10 A=none B=72cols gap=6 rows=0..23 step_us=120 column_us=720\r\n");
+    os_printf("[PAGE_DOTS] source_CMY=%lu,%lu,%lu resized_CMY=%lu,%lu,%lu\r\n",
+              (unsigned long)page.source_dots[0], (unsigned long)page.source_dots[1], (unsigned long)page.source_dots[2],
+              (unsigned long)page.output_dots[0], (unsigned long)page.output_dots[1], (unsigned long)page.output_dots[2]);
+    if(page.width!=1119||page.height!=992||bands!=42||cfg.first_nozzle||cfg.reverse_y||
+       cfg.x_direction!=-1||cfg.x_pitch_centi_um!=3000||PRINTER_PAGE_BAND_ROWS!=24||PRINTER_PAGE_INTERLACE){result=-4;goto done;}
+    v27_plan edge={0};
+    os_printf("[V27_PHOTO] visible_edge_test first_or_3_idle_bands clear=78 step_us=120 column_us=720\r\n");
 #if PRINTER_APP_YELLOW_ONLY
 #if PRINTER_YELLOW_S1_REMAP
     os_printf("[APP_YELLOW_PLAN] source_Y=%lu resized_Y=%lu D_mask=30 S1_rows_remapped S3_original no_extra_fires\r\n",
@@ -219,8 +225,26 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     for (uint32_t strip = 0; strip < bands; ++strip) {
         if (PRINTER_PAGE_ONLY_SWATH >= 0 && strip != (uint32_t)PRINTER_PAGE_ONLY_SWATH) continue;
         uint32_t dots[3];
-        result=v26_band(strip,!scan_direction,columns,dots);
-        if(!result && dots[0])os_printf("[V26_PAIR] scan=%u pair=%u mode=%s direction=%s dots_each=%u\r\n",(unsigned)strip+1U,(unsigned)v26_pair(strip)+1U,!scan_direction?"RETURN":v26_lead(strip)?"B":"A",scan_direction?"RIGHT":"LEFT",(unsigned)dots[0]);
+#if PRINTER_PAGE_INTERLACE
+        result = printer_page_render_interlaced_band(&page, strip * PRINTER_PAGE_BAND_ROWS,
+                     PRINTER_PAGE_BAND_ROWS,
+#if PRINTER_PAGE_BIDIRECTIONAL
+                     !scan_direction,
+#else
+                     0U,
+#endif
+                     columns, PRINTER_PAGE_COLUMNS * 100U, scratch, page.width * 72U, dots, printer_map_yield_cpu);
+#else
+#if PRINTER_PAGE_BIDIRECTIONAL
+        if (!scan_direction)
+            result = printer_page_render_band_reverse(&page, strip * PRINTER_PAGE_BAND_ROWS, PRINTER_PAGE_BAND_ROWS, columns,
+                                    PRINTER_PAGE_COLUMNS * 100U, scratch, page.width * 72U, dots, printer_map_yield_cpu);
+        else
+#endif
+        result = printer_page_render_band(&page, strip * PRINTER_PAGE_BAND_ROWS, PRINTER_PAGE_BAND_ROWS, columns, PRINTER_PAGE_COLUMNS * 100U,
+                                    scratch, page.width * 72U, dots, printer_map_yield_cpu);
+#endif
+        if(!result)result=v27_apply(&edge,strip,!scan_direction,columns,dots);
         if (result) goto done;
 #if PRINTER_APP_YELLOW_ONLY
         for (uint32_t i = 0; i < PRINTER_PAGE_COLUMNS * 100U; ++i) columns[i] &= 0x30U;
@@ -290,6 +314,8 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
 #endif
     if (result) goto done;
 #endif
+    os_printf("[V27_SUM] added_CMY=%lu,%lu,%lu skipped_no_margin=%lu\r\n",
+              (unsigned long)edge.added[0],(unsigned long)edge.added[1],(unsigned long)edge.added[2],(unsigned long)edge.skipped);
     failure_locked = false;
 #if PRINTER_PAGE_REPEAT_SAME_POWER
     os_printf("[PAGE_REPEAT_DONE] copies=2 feeds=1 head_sessions=1 ink_unverified\r\n");
