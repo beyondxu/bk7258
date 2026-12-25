@@ -1,8 +1,9 @@
-/* Host mocks for the two job diagnostic and its stop paths. */
+/* Host mocks for the four-speed diagnostic and its stop paths. */
 #include <stdbool.h>
 #include <assert.h>
 #include <stdio.h>
 #define PRINTER_OC3_PREP_SEARCH_STEPS 12345U
+#define PL_START_PERIOD_US 400U
 #define os_printf printf
 static bool s_bidi_known=true,s_bidi_at_wiper=true,s_bidi_right,s_buf_active,s_buf_sync,s_buf_ink;
 static unsigned s_bidi_full_stroke,s_buf_steps,s_waste_station_ready,legs,fail,aborts;
@@ -13,22 +14,29 @@ static void printer_bidirectional_abort(void){++aborts;}
 static bool printer_link_is_ready(void){return true;}
 static int printer_buffered_leave_wiper(void){s_bidi_at_wiper=false;return 0;}
 static bool printer_panel_shutting_down(void){return fail==2;}
-static unsigned printer_buffered_print_span(void){return 10132;}
+static unsigned span=10132;
+static unsigned printer_buffered_print_span(void){return span;}
 static int printer_execute_buffered_scan(const void *data,bool dir,unsigned speed,bool page){
- assert(!data && page && dir==!(legs%2) && speed==(legs<2?53:120));
+ static const unsigned expected[]={200,250,320,400};
+ assert(legs<8 && !data && page && dir==!(legs%2) && speed==expected[legs/2]);
  ++legs;s_buf_steps=fail==3?934:10132;return fail==4?-14:0;
 }
 static int printer_bidirectional_finish(void){s_bidi_at_wiper=true;return 0;}
-#include "../ap/app_bluetooth/gatt/printer/printer_dry15.h"
+#include "../ap/app_bluetooth/gatt/printer/printer_dry16.h"
 int main(void){
- assert(dry15_run()==-7 && !legs);
- assert(!dry15_reference()&&!dry15_run()&&legs==2);
- assert(!dry15_run()&&legs==4);
- assert(dry15_run()==-7 && legs==4 && !aborts);
+ assert(dry16_run()==-7 && !legs);
+ assert(!dry16_reference()&&!dry16_run()&&legs==2);
+ assert(!dry16_run()&&legs==4);
+ assert(!dry16_run()&&legs==6);
+ assert(!dry16_run()&&legs==8);
+ assert(dry16_run()==-7 && legs==8 && !aborts);
+ span=11251;
+ assert(!dry16_reference()&&dry16_run()==-14&&legs==8);
+ span=10132;
  for(fail=1;fail<=4;fail++){
   legs=0;
-  if(fail==1)assert(dry15_reference()!=0);
-  else assert(!dry15_reference() && dry15_run()!=0);
-  assert(dry15_run()==-7 && legs==(fail>2) && aborts==fail);
+  if(fail==1)assert(dry16_reference()!=0);
+  else assert(!dry16_reference() && dry16_run()!=0);
+  assert(dry16_run()==-7 && legs==(fail>2) && aborts==fail);
  }
 }
