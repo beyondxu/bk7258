@@ -1,4 +1,4 @@
-#include "printer_v24.h"
+#include "printer_v25.h"
 #ifndef PRINTER_PRESPRAY
 #define PRINTER_PRESPRAY 0
 #endif
@@ -180,7 +180,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
               (unsigned long)(((uint64_t)page.width*cfg.x_pitch_centi_um+50U)/100U),
               (unsigned long)(((uint64_t)page.height*PRINTER_PAGE_Y_PITCH+50U)/100U));
     if(bands!=42 || page.width!=1119 || page.height!=992 || PRINTER_PAGE_BAND_ROWS!=24){result=-4;goto done;}
-    os_printf("[V24_BANKS] APP_trigger_only C_M_Y groups=0..7,0 rows_each=24 step_us=120 column_us=720\r\n");
+    os_printf("[V25_LEADIN] APP_trigger_only C_M_Y pairs=ABBAABBAA A=none B=72cols gap=6 rows=0..23 step_us=120 column_us=720\r\n");
 #if PRINTER_APP_YELLOW_ONLY
 #if PRINTER_YELLOW_S1_REMAP
     os_printf("[APP_YELLOW_PLAN] source_Y=%lu resized_Y=%lu D_mask=30 S1_rows_remapped S3_original no_extra_fires\r\n",
@@ -212,8 +212,8 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     for (uint32_t strip = 0; strip < bands; ++strip) {
         if (PRINTER_PAGE_ONLY_SWATH >= 0 && strip != (uint32_t)PRINTER_PAGE_ONLY_SWATH) continue;
         uint32_t dots[3];
-        result=v24_band(strip,!scan_direction,columns,dots);
-        if(!result && dots[0])os_printf("[V24_GROUP] scan=%u first_row=%u direction=%s dots_each=%u\r\n",(unsigned)strip+1U,24U*(unsigned)v24_group(strip),scan_direction?"RIGHT":"LEFT",(unsigned)dots[0]);
+        result=v25_band(strip,!scan_direction,columns,dots);
+        if(!result && dots[0])os_printf("[V25_PAIR] scan=%u pair=%u mode=%s direction=%s dots_each=%u\r\n",(unsigned)strip+1U,(unsigned)v25_pair(strip)+1U,v25_lead(strip)?"B":"A",scan_direction?"RIGHT":"LEFT",(unsigned)dots[0]);
         if (result) goto done;
 #if PRINTER_APP_YELLOW_ONLY
         for (uint32_t i = 0; i < PRINTER_PAGE_COLUMNS * 100U; ++i) columns[i] &= 0x30U;
