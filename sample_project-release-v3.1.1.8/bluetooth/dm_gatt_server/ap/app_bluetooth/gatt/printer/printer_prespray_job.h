@@ -5,12 +5,15 @@
 #include "printer_ink_idle.h"
 #include "printer_waste_motion.h"
 static bool s_prespray_boot_pending_page;
+static const char *s_prespray_stage="not_entered";
 /* Serialized boot/page worker only. No temperature or recovery claim. */
 static int printer_run_prespray(const char *reason,unsigned visits,bool finish_at_print_left){
+    s_prespray_stage="position_check";
     if(!visits||!printer_link_is_ready()||!s_bidi_known||!s_bidi_at_wiper||s_bidi_right)return -7;
     printer_map_config_t cfg;printer_map_default_config(&cfg);
     cfg.x_pitch_centi_um=PRINTER_MAP_X_PITCH_CENTI_UM;cfg.x_direction=PRINTER_MAP_X_DIRECTION;
     cfg.first_nozzle=PRINTER_MAP_FIRST_NOZZLE;cfg.reverse_y=PRINTER_MAP_REVERSE_Y;
+    s_prespray_stage="allocate";
     uint8_t *row=printer_map_psram_alloc(PRINTER_NC_BYTES);
     if(!row)return -2;
     uint64_t idle_us;unsigned idle_known;
@@ -31,11 +34,13 @@ static int printer_run_prespray(const char *reason,unsigned visits,bool finish_a
         const unsigned end=sent+dose;
         const unsigned first=dose>PRINTER_PRESPRAY_ROW_ROUNDS?PRINTER_PRESPRAY_ROW_ROUNDS:dose;
         if(first!=prepared_rounds){
+            s_prespray_stage="pattern";
             result=printer_prespray_build(row,PRINTER_NC_BYTES,first,&cfg);
             if(result){if(visit)goto stop;goto done;}
             prepared_rounds=first;
         }
         const bool print_range=finish_at_print_left&&visit+1U==visits;
+        s_prespray_stage="oc3_seek";
         if(print_range)result=printer_waste_seek_from_print_left();
         else if(finish_at_print_left)result=printer_waste_seek_for_page();
         else result=printer_waste_seek(PRINTER_OC3_PREP_SEARCH_STEPS);
@@ -47,25 +52,30 @@ static int printer_run_prespray(const char *reason,unsigned visits,bool finish_a
         for(;sent<end;){
             unsigned chunk=end-sent;if(chunk>PRINTER_PRESPRAY_ROW_ROUNDS)chunk=PRINTER_PRESPRAY_ROW_ROUNDS;
             if(chunk!=prepared_rounds){
+                s_prespray_stage="pattern";
                 result=printer_prespray_build(row,PRINTER_NC_BYTES,chunk,&cfg);
                 if(result)goto stop;
                 prepared_rounds=chunk;
             }
+            s_prespray_stage="prespray_fire";
             result=printer_waste_fire_prespray(row);if(result)goto stop;
             printer_prespray_note_ink();sent+=chunk;++batches;
             os_printf("[PRESPRAY_BATCH] reason=%s completed_rounds=%u/%u cache_rows=%u\r\n",reason,sent,rounds,batches);
             /* HC32 has shut the head OFF before returning line DONE. */
             if(sent<end)rtos_delay_milliseconds(PL_PRESPRAY_PAUSE_MS);
         }
+        s_prespray_stage="head_off";
         if(tph_mcu_set_head_power(0)!=BK_OK){result=-8;goto stop;}
         const unsigned long flash_ms=(unsigned long)((bk_aon_rtc_get_us()-flash_start)/1000U);
         s_waste_station_ready=0U;
+        s_prespray_stage="park";
         result=print_range?printer_waste_return_to_print_left():printer_waste_park_for_preparation();
         if(result)goto stop;
         os_printf("[PRESPRAY_VISIT_DONE] visit=%u/%u rounds=%u/%u visit_rounds=%u flash_ms=%lu parked=%s\r\n",
                   visit+1U,visits,sent,rounds,dose,flash_ms,print_range?"PRINT_LEFT":"SEAL");
     }
     s_prespray_boot_pending_page=!finish_at_print_left;
+    s_prespray_stage="complete";
     os_printf("[PRESPRAY_DONE] reason=%s stationary_cache_rows=%u parked=%s no_paper_feed recovery_unverified\r\n",
               reason,batches,finish_at_print_left?"PRINT_LEFT":"SEAL");
     goto done;

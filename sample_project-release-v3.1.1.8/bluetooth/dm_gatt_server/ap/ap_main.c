@@ -43,6 +43,13 @@ static dma_id_t spi_rx_dma_chan = DMA_ID_MAX;
 static beken_thread_t s_pwr_key_task = NULL;
 static beken_thread_t s_app_main_task = NULL;
 static bool s_printer_link_ready = false;
+static const char *s_boot_stage="not_started";
+static int s_boot_code, s_boot_attempts;
+void printer_report_boot(void);
+void printer_report_boot(void){
+    os_printf("[V25B_BOOT] ready=%u stage=%s code=%d spi_attempts=%d\r\n",
+              (unsigned)s_printer_link_ready,s_boot_stage,s_boot_code,s_boot_attempts);
+}
 bool printer_link_is_ready(void) { return s_printer_link_ready; }
 
 extern bk_err_t gpio_dev_unmap(gpio_id_t gpio_id);
@@ -339,6 +346,9 @@ static void app_printer_task_entry(void *arg) {
         rtos_delay_milliseconds(500);
     }
 	// 握手自检成功...
+    s_boot_attempts=retry;
+    s_boot_stage=link_ready?"spi_ok":"spi_selftest";
+    s_boot_code=link_ready?0:-7;
     s_printer_link_ready = link_ready;
     os_printf("[PRINTER_LINK_STATE] ready=%u selftest_attempts=%d printing=%s\r\n",
               (unsigned)link_ready, retry, link_ready ? "ALLOWED" : "BLOCKED");
@@ -357,6 +367,7 @@ static void app_printer_task_entry(void *arg) {
     if (link_ready && !PRINTER_CARRIAGE_TEST && PRINTER_BOOT_CARRIAGE_PREP) {
         int boot_prep=printer_run_boot_carriage_prepare();
         if (boot_prep) {
+            s_boot_stage="boot_carriage";s_boot_code=boot_prep;
             link_ready=false;s_printer_link_ready=false;
             os_printf("[SYS] BOOT_CARRIAGE_FAILED code=%d printing_BLOCKED restore_LEFT_before_restart\r\n",boot_prep);
         }
@@ -364,10 +375,13 @@ static void app_printer_task_entry(void *arg) {
     if (link_ready && !PRINTER_CARRIAGE_TEST && PRINTER_BOOT_WASTE_CLEAN) {
         int boot_clean=printer_run_boot_waste_clean();
         if (boot_clean) {
+            s_boot_stage="boot_waste";s_boot_code=boot_clean;
             link_ready=false;s_printer_link_ready=false;
             os_printf("[SYS] BOOT_WASTE_FAILED code=%d printing_BLOCKED no_auto_retry\r\n",boot_clean);
         }
     }
+    if(link_ready)s_boot_stage="ready";
+    printer_report_boot();
 
 	   // ★ 测试打印：绿色 (青+黄, 掩码 0x33, 打印 600 列) ★
 	  // test_print_solid_color_bar(COLOR_MASK_GREEN, 600);
@@ -388,7 +402,7 @@ static void app_printer_task_entry(void *arg) {
         os_printf("[SYS] APP_SERVICE_BLACK_YELLOW_V1 margin_each=%lu print_steps=%lu span=%lu service_head_OFF black_then_yellow\r\n",
                   (unsigned long)PRINTER_SERVICE_MARGIN_STEPS, (unsigned long)PRINTER_SERVICE_BASE_STEPS, (unsigned long)PRINTER_SERVICE_SPAN_STEPS);
 #else
-        os_printf("[SYS] APP_SERVICE_CMY_PAD_PRESPRAY DUAL_V25_LEADIN pitch=3000 step_us=120 column_us=720 interlace=0 requires_HC_prespray_58us_pad32 margin_each=%lu print_steps=%lu span=%lu APP_trigger_only_C_M_Y bands_24 alternating_direction page_full_visits2_then_print_range_visits1 then_load_steps=%u\r\n",
+        os_printf("[SYS] APP_SERVICE_CMY_PAD_PRESPRAY DUAL_V25B_LEADIN pitch=3000 step_us=120 column_us=720 interlace=0 requires_HC_prespray_58us_pad32 margin_each=%lu print_steps=%lu span=%lu APP_trigger_only_C_M_Y bands_24 alternating_direction page_full_visits2_then_print_range_visits1 then_load_steps=%u\r\n",
                   (unsigned long)PRINTER_SERVICE_MARGIN_STEPS, (unsigned long)PRINTER_SERVICE_BASE_STEPS, (unsigned long)PRINTER_SERVICE_SPAN_STEPS, PRINTER_PAGE_PRELOAD_STEPS);
 #endif
 #elif PRINTER_BLACK_PREFIX

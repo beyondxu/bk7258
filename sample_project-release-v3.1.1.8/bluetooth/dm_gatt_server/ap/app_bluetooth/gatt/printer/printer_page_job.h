@@ -106,8 +106,15 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     return printer_run_nozzle_check(bin, length);
 #endif
     static bool failure_locked = false;
+    static int locked_rc;
     if (failure_locked || !printer_link_is_ready()) {
-        os_printf("[PAGE_BLOCKED] previous_failure_or_link_unavailable restart_and_restore_origin\r\n");
+        extern void printer_report_boot(void);
+        printer_report_boot();
+        os_printf("[PAGE_BLOCKED] reason=%s previous_rc=%d restart_and_restore_origin\r\n",
+                  failure_locked?"previous_page":"boot_unavailable",locked_rc);
+#if PRINTER_PRESPRAY
+        os_printf("[V25B_STAGE] prespray=%s\r\n",s_prespray_stage);
+#endif
         return -7;
     }
 #if PRINTER_PAGE_PICKUP_ENABLED && PRINTER_PICKUP_USE_OC2
@@ -292,6 +299,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     else os_printf("[PAGE_DONE] swaths=%lu no_auto_eject feed_distance_and_ink_unverified\r\n", (unsigned long)bands);
 #endif
 done:
+    if(failure_locked)locked_rc=result;
 #if PRINTER_PAGE_BIDIRECTIONAL
     if (result) {
 #if PRINTER_BUFFERED_LINE
