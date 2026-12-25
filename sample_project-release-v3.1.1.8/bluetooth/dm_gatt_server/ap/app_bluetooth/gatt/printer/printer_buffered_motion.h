@@ -36,7 +36,7 @@ static int printer_buffered_return_from_reference(uint32_t return_steps,uint32_t
 static int printer_buffered_reposition(uint8_t direction,uint32_t steps);
 static int printer_buffered_leave_wiper(void);
 static int printer_buffered_park_at_wiper(void);
-static volatile uint32_t s_buf_active,s_buf_steps,s_buf_sync,s_buf_error,s_buf_last_irq,s_buf_max_gap,s_buf_cruise_max_gap,s_buf_period,s_buf_target,s_buf_lead;
+static volatile uint32_t s_buf_active,s_buf_steps,s_buf_sync,s_buf_error,s_buf_last_irq,s_buf_max_gap,s_buf_cruise_max_gap,s_buf_period_half_us,s_buf_target,s_buf_lead;
 static volatile uint8_t s_buf_direction;
 static uint8_t s_buf_ink,s_buf_claimed;
 static uint32_t s_buf_cruise_step_us;
@@ -76,9 +76,11 @@ static int printer_buffered_set_direction(uint8_t direction){
 static uint32_t printer_buffered_ramp_steps(void){return s_buf_ink?PRINTER_CANVAS_RAMP_STEPS:PL_RAMP_STEPS;}
 static uint32_t printer_buffered_period(uint32_t i){
  uint32_t ramp=printer_buffered_ramp_steps();
- uint32_t cruise=s_buf_cruise_step_us;
+ uint32_t cruise=s_buf_ink?PRINTER_CANVAS_STEP_HALF_US:2U*s_buf_cruise_step_us;
  uint32_t edge=i<s_buf_target-1U-i?i:s_buf_target-1U-i;
- return edge<ramp?PL_START_PERIOD_US-(PL_START_PERIOD_US-cruise)*edge/ramp:cruise;
+ /* Keep blank, service and reference ramps identical to the original. */
+ if(!s_buf_ink)return 2U*(edge<ramp?PL_START_PERIOD_US-(PL_START_PERIOD_US-s_buf_cruise_step_us)*edge/ramp:s_buf_cruise_step_us);
+ return edge<ramp?2U*PL_START_PERIOD_US-(2U*PL_START_PERIOD_US-cruise)*edge/ramp:cruise;
 }
 static void printer_buffered_stop(void){
  s_buf_active=0U;
@@ -135,7 +137,7 @@ static void printer_buffered_tick(timer_id_t id){
   if(!s_buf_past_oc3&&s_buf_direction&&motor_oc3_active()){printer_buffered_oc3_stop();return;}
  }
  uint32_t gap=now-s_buf_last_irq;
- if(s_buf_steps&&gap>s_buf_period*2U+96U){s_buf_error=1U;s_buf_active=0U;(void)bk_timer_stop(id);return;}
+ if(s_buf_steps&&gap>s_buf_period_half_us+96U){s_buf_error=1U;s_buf_active=0U;(void)bk_timer_stop(id);return;}
  if(gap>s_buf_max_gap)s_buf_max_gap=gap;
  if(s_buf_steps>printer_buffered_ramp_steps()+2U&&s_buf_target>2U*printer_buffered_ramp_steps()&&s_buf_steps<s_buf_target-printer_buffered_ramp_steps()&&gap>s_buf_cruise_max_gap)s_buf_cruise_max_gap=gap;
  s_buf_last_irq=now;
@@ -153,7 +155,7 @@ static void printer_buffered_tick(timer_id_t id){
   s_buf_active=0U;(void)bk_timer_stop(id);return;
  }
  uint32_t next=printer_buffered_period(s_buf_steps);
- if(next!=s_buf_period){if(bk_timer_set_period_us(id,next)!=BK_OK){s_buf_error=2U;s_buf_active=0U;(void)bk_timer_stop(id);}else s_buf_period=next;}
+ if(next!=s_buf_period_half_us){if(bk_timer_set_period_half_us(id,next)!=BK_OK){s_buf_error=2U;s_buf_active=0U;(void)bk_timer_stop(id);}else s_buf_period_half_us=next;}
 }
 static int printer_buffered_claim(void){
  if(!motor_oc3_ready()){os_printf("[OC3_BLOCKED] GPIO24_not_initialized no_motion\r\n");return -17;}
@@ -211,13 +213,12 @@ static int printer_execute_buffered_scan(const uint8_t*columns,uint8_t direction
  s_buf_direction=direction;s_buf_ink=columns?1U:0U;s_oc3_hit=0U;s_buf_steps=0;s_buf_sync=0;s_buf_error=0;s_buf_max_gap=0;s_buf_cruise_max_gap=0;
  s_buf_cruise_step_us=cruise_step_us;
  s_buf_target=printer_buffered_print_span();
- s_buf_lead=(s_buf_target*PRINTER_CANVAS_STEP_US-
-             (PRINTER_CANVAS_COLUMNS-1U)*PRINTER_CANVAS_COLUMN_US)/(2U*PRINTER_CANVAS_STEP_US);
- s_buf_period=printer_buffered_period(0U);s_buf_last_irq=(uint32_t)bk_aon_rtc_get_us();
+ s_buf_lead=PRINTER_CANVAS_LEAD(s_buf_target);
+ s_buf_period_half_us=printer_buffered_period(0U);s_buf_last_irq=(uint32_t)bk_aon_rtc_get_us();
  __sync_synchronize();
  uint32_t begin=s_buf_last_irq;unsigned saw_low=0;
  s_buf_active=1U;
- if(bk_timer_start_us(PL_MOTOR_TIMER,s_buf_period,printer_buffered_tick)!=BK_OK){s_buf_active=0;result=-14;goto stop;}
+ if(bk_timer_start_us(PL_MOTOR_TIMER,s_buf_period_half_us/2U,printer_buffered_tick)!=BK_OK){s_buf_active=0;result=-14;goto stop;}
  while(s_buf_active){
   if(columns&&s_buf_sync){
    if(!bk_gpio_get_input(PIN_BK_READY_IN))saw_low=1U;
@@ -251,7 +252,7 @@ static int printer_execute_buffered_scan(const uint8_t*columns,uint8_t direction
  s_bidi_at_wiper=!direction&&s_bidi_left_offset==printer_buffered_seal_offset();
  if(optical_end){s_oc3_hit=0U;s_buf_error=0U;os_printf("[OC3_ENDPOINT] gpio=24 print_row_complete next=LEFT no_page_failure\r\n");}
  s_buf_endpoint_page_scan=page_scan&&!optical_end;
- os_printf("[BUFFERED_SCAN] direction=%s blank=%u code=0 pulses=%lu columns=%lu prepare_us=%lu motion_us=%lu cruise_step_us=%u step_high_us=%u max_irq_gap_us=%lu cruise_max_gap_us=%lu page_turn_us=%lu upload_us=%lu one_start_SYNC ink_position_unverified\r\n",direction?"RIGHT":"LEFT",columns?0U:1U,(unsigned long)s_buf_steps,(unsigned long)s_blank_spi_columns,(unsigned long)prepare_us,(unsigned long)(bk_aon_rtc_get_us()-begin),(unsigned)cruise_step_us,PRINTER_CANVAS_STEP_HIGH_US,(unsigned long)s_buf_max_gap,(unsigned long)s_buf_cruise_max_gap,(unsigned long)page_turn_us,(unsigned long)upload_us);
+ os_printf("[BUFFERED_SCAN] direction=%s blank=%u code=0 pulses=%lu columns=%lu prepare_us=%lu motion_us=%lu cruise_half_us=%u step_high_us=%u max_irq_gap_us=%lu cruise_max_gap_us=%lu page_turn_us=%lu upload_us=%lu one_start_SYNC ink_position_unverified\r\n",direction?"RIGHT":"LEFT",columns?0U:1U,(unsigned long)s_buf_steps,(unsigned long)s_blank_spi_columns,(unsigned long)prepare_us,(unsigned long)(bk_aon_rtc_get_us()-begin),columns?PRINTER_CANVAS_STEP_HALF_US:2U*cruise_step_us,PRINTER_CANVAS_STEP_HIGH_US,(unsigned long)s_buf_max_gap,(unsigned long)s_buf_cruise_max_gap,(unsigned long)page_turn_us,(unsigned long)upload_us);
  return 0;
 stop:
  printer_buffered_stop();
@@ -262,7 +263,7 @@ stop:
  return result;
 }
 static int printer_execute_buffered_line(const uint8_t*columns,uint8_t direction){
- return printer_execute_buffered_scan(columns,direction,columns?PRINTER_CANVAS_STEP_US:PRINTER_CANVAS_BLANK_STEP_US,true);
+ return printer_execute_buffered_scan(columns,direction,columns?0U:PRINTER_CANVAS_BLANK_STEP_US,true);
 }
 static inline int printer_execute_buffered_line_at_speed(const uint8_t*columns,uint8_t direction,uint32_t cruise_step_us){
  return printer_execute_buffered_scan(columns,direction,cruise_step_us,false);
@@ -287,10 +288,10 @@ static int printer_buffered_reposition_at_speed(uint8_t direction,uint32_t steps
  s_buf_target=steps;s_buf_direction=direction;s_buf_ink=0;s_buf_sync=0;
  s_buf_cruise_step_us=cruise_step_us;
  s_oc3_hit=0U;s_buf_steps=0;s_buf_error=0;s_buf_max_gap=0;s_buf_cruise_max_gap=0;
- s_buf_period=printer_buffered_period(0U);s_buf_last_irq=(uint32_t)bk_aon_rtc_get_us();
+ s_buf_period_half_us=printer_buffered_period(0U);s_buf_last_irq=(uint32_t)bk_aon_rtc_get_us();
  uint32_t begin=s_buf_last_irq;s_bidi_known=false;
  __sync_synchronize();s_buf_active=1U;
- if(bk_timer_start_us(PL_MOTOR_TIMER,s_buf_period,printer_buffered_tick)!=BK_OK)goto failed;
+ if(bk_timer_start_us(PL_MOTOR_TIMER,s_buf_period_half_us/2U,printer_buffered_tick)!=BK_OK)goto failed;
  while(s_buf_active){
   if((uint32_t)(bk_aon_rtc_get_us()-begin)>5000000U)goto failed;
   rtos_delay_milliseconds(1U);
@@ -377,10 +378,10 @@ static int printer_buffered_short_round_trips(uint32_t excursion,uint32_t rounds
   s_buf_target=excursion;s_buf_direction=direction;s_buf_ink=0;s_buf_sync=0;
   s_buf_cruise_step_us=cruise_step_us;
   s_oc3_hit=0U;s_buf_steps=0;s_buf_error=0;s_buf_max_gap=0;s_buf_cruise_max_gap=0;
-  s_buf_period=printer_buffered_period(0U);s_buf_last_irq=(uint32_t)bk_aon_rtc_get_us();
+  s_buf_period_half_us=printer_buffered_period(0U);s_buf_last_irq=(uint32_t)bk_aon_rtc_get_us();
   uint32_t begin=s_buf_last_irq;
   __sync_synchronize();s_buf_active=1U;
-  if(bk_timer_start_us(PL_MOTOR_TIMER,s_buf_period,printer_buffered_tick)!=BK_OK)goto failed;
+  if(bk_timer_start_us(PL_MOTOR_TIMER,s_buf_period_half_us/2U,printer_buffered_tick)!=BK_OK)goto failed;
   while(s_buf_active){
    if((uint32_t)(bk_aon_rtc_get_us()-begin)>2000000U)goto failed;
    rtos_delay_milliseconds(1U);
@@ -419,12 +420,12 @@ static int printer_buffered_load_while_moving(uint32_t paper_steps,uint8_t paper
  s_buf_target=carriage_direction?PRINTER_OC3_PREP_SEARCH_STEPS:PRINTER_OC3_PREP_RETURN_STEPS;s_buf_direction=carriage_direction;s_buf_ink=0U;s_buf_sync=0U;
  s_buf_cruise_step_us=PL_SERVICE_STEP_US;
  s_oc3_hit=0U;s_buf_steps=0;s_buf_error=0;s_buf_max_gap=0;s_buf_cruise_max_gap=0;
- s_buf_period=printer_buffered_period(0U);
+ s_buf_period_half_us=printer_buffered_period(0U);
  os_printf("[PAGE_LOAD_MOVE_BEGIN] paper_steps=%lu carriage=%s head_OFF no_ARM_no_SYNC\r\n",(unsigned long)paper_steps,carriage_direction?"RIGHT":"LEFT");
  s_buf_last_irq=(uint32_t)bk_aon_rtc_get_us();
  uint32_t begin=s_buf_last_irq,sent=0;int result=-14;
  s_bidi_known=false;__sync_synchronize();s_buf_active=1U;
- if(bk_timer_start_us(PL_MOTOR_TIMER,s_buf_period,printer_buffered_tick)!=BK_OK)goto failed;
+ if(bk_timer_start_us(PL_MOTOR_TIMER,s_buf_period_half_us/2U,printer_buffered_tick)!=BK_OK)goto failed;
  int feed=motor_page_load_keep_power_guarded(paper_steps,paper_direction,&sent,printer_buffered_load_continue);
  if(feed!=BK_OK||sent!=paper_steps){result=s_buf_error?-14:-10;goto failed;}
  while(s_buf_active){

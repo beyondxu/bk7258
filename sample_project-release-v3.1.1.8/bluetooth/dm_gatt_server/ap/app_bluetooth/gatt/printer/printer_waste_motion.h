@@ -35,8 +35,7 @@ static int printer_waste_seek_from(uint32_t search_steps,bool print_range,uint32
                  s_waste_last_full_seek<=PRINTER_PRINT_SHORTER_STEPS))return -7;
  const uint32_t expected=print_range?s_waste_last_full_seek-PRINTER_PRINT_SHORTER_STEPS:0U;
  if(advance&&!print_range)s_waste_last_full_seek=0U;
- const uint32_t min_print_steps=((PRINTER_CANVAS_COLUMNS-1U)*PRINTER_CANVAS_COLUMN_US+
-                                PRINTER_CANVAS_STEP_US-1U)/PRINTER_CANVAS_STEP_US+
+ const uint32_t min_print_steps=PRINTER_CANVAS_IMAGE_STEPS+
                                 2U*(PRINTER_CANVAS_RAMP_STEPS+32U);
  const uint32_t min_seek=(search_steps==PRINTER_OC3_PREP_SEARCH_STEPS)?
                            min_print_steps+PRINTER_PRINT_SHORTER_STEPS+PRINTER_PAD_PRINT_RETREAT_STEPS:PRINTER_SERVICE_SPAN_STEPS;
@@ -61,11 +60,11 @@ static int printer_waste_seek_from(uint32_t search_steps,bool print_range,uint32
  const uint32_t cruise_step_us=advance?PRINTER_FULL_TRAVEL_STEP_US:PL_SERVICE_STEP_US;
  s_buf_cruise_step_us=cruise_step_us;
  s_oc3_hit=0U;s_buf_steps=0U;s_buf_error=0U;s_buf_max_gap=0U;s_buf_cruise_max_gap=0U;
- s_buf_period=printer_buffered_period(0U);s_buf_last_irq=(uint32_t)bk_aon_rtc_get_us();
+ s_buf_period_half_us=printer_buffered_period(0U);s_buf_last_irq=(uint32_t)bk_aon_rtc_get_us();
  uint32_t begin=s_buf_last_irq;s_bidi_known=false;
  __sync_synchronize();s_buf_active=1U;
  int result=-14;
- if(bk_timer_start_us(PL_MOTOR_TIMER,s_buf_period,printer_buffered_tick)!=BK_OK)goto failed;
+ if(bk_timer_start_us(PL_MOTOR_TIMER,s_buf_period_half_us/2U,printer_buffered_tick)!=BK_OK)goto failed;
  while(s_buf_active){
   if((uint32_t)(bk_aon_rtc_get_us()-begin)>5000000U)goto failed;
   rtos_delay_milliseconds(1U);

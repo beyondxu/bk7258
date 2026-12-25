@@ -78,7 +78,7 @@ static void up(unsigned p){
   assert(test_wipe_profile()&&now_us-step_rise_us==77U);
   ++page_short_edges;
  }
- if(have_step_rise&&prior_step_period==53U&&timer_period==53U){assert(now_us-step_rise_us==53U);++image_cruise_edges;}
+ if(have_step_rise&&prior_step_period==72U&&timer_period==72U){assert(now_us-step_rise_us==72U||now_us-step_rise_us==73U);++image_cruise_edges;}
  prior_step_period=timer_period;have_step_rise=1;step_rise_us=now_us;step=1;pos+=dir?1:-1;
  if(pos>max_pos)max_pos=pos;
  assert(pos>=(int32_t)PRINTER_OC3_REFERENCE_STEPS-(int32_t)PRINTER_OC3_PREP_RETURN_STEPS-23&&pos<=(int32_t)PRINTER_OC3_PREP_SEARCH_STEPS);
@@ -129,8 +129,10 @@ static uint32_t bk_timer_get_enable_status(void){return mode==3?(1U<<4):timer_en
 static uint32_t bk_timer_get_period(timer_id_t id){assert(id==4);return timer_reserved;}
 static int bk_timer_stop(timer_id_t id){assert(id==4);timer_enabled=0;return 0;}
 static int bk_timer_cancel(timer_id_t id){assert(id==4&&!timer_enabled);timer_reserved=0;return 0;}
-static int bk_timer_start_us(timer_id_t id,unsigned period,timer_isr_t cb){assert(id==4&&!timer_enabled);assert(period==400U);timer_period=period;timer_reserved=period;callback=cb;timer_enabled=1;next_bk=now_us+period;return 0;}
-static int bk_timer_set_period_us(timer_id_t id,unsigned period){assert(id==4&&timer_enabled);assert(period>=53U&&period<=400U);timer_period=period;timer_reserved=period;return 0;}
+/* Preserve half-us timer phase across ticks with a whole-us simulated clock. */
+static unsigned half,carry;
+static int bk_timer_start_us(timer_id_t id,unsigned period,timer_isr_t cb){assert(id==4&&!timer_enabled);assert(period==400U);half=carry=0;timer_period=period;timer_reserved=period;callback=cb;timer_enabled=1;next_bk=now_us+period;return 0;}
+static int bk_timer_set_period_half_us(timer_id_t id,unsigned period){assert(id==4&&timer_enabled);half=period&1;period/=2;assert(period>=53U&&period<=400U);timer_period=period;timer_reserved=period;return 0;}
 static void rtos_delay_milliseconds(unsigned n){assert(n==1);advance(mode==5?7000U:1000U);}
 static int printer_bidi_power_up(void){boost=1;s_bidi_power=true;return 0;}
 static void printer_bidirectional_abort(void);
@@ -174,7 +176,7 @@ static void advance(unsigned us){
   now_us=next;
   if(h<=b){
    if(mode!=4){
-    int32_t delta=(cache.fired*PRINTER_CANVAS_COLUMN_US+PRINTER_CANVAS_STEP_US-1U)/PRINTER_CANVAS_STEP_US;
+    int32_t delta=cache.fired*6;
     assert(pos==(dir?(int32_t)PRINTER_CANVAS_LEAD_STEPS+delta:((int32_t)PRINTER_SERVICE_SPAN_STEPS)-(int32_t)PRINTER_CANVAS_LEAD_STEPS-delta));
     /* Every column occurs after acceleration and before deceleration. */
     assert(pos>(int32_t)PRINTER_CANVAS_RAMP_STEPS&&pos<((int32_t)PRINTER_SERVICE_SPAN_STEPS)-(int32_t)PRINTER_CANVAS_RAMP_STEPS);
@@ -184,7 +186,7 @@ static void advance(unsigned us){
   }else{
    uint64_t epoch=next_bk;
    if(!irq_stall&&((mode==4&&s_buf_steps==3000)||((mode==8||mode==10||mode==12)&&s_buf_steps==60))){irq_stall=1;next_bk+=(mode==8||mode==10||mode==12)?10000U:1000U;continue;}
-   callback(4);if(timer_enabled)next_bk=epoch+timer_period;
+   callback(4);if(timer_enabled){carry+=half;next_bk=epoch+timer_period+carry/2;carry%=2;}
   }
  }
  if(now_us<target)now_us=target;
@@ -210,12 +212,9 @@ int main(int argc,char**argv){
   printer_buffered_stop();free(row);puts("PASS wipe optical recovery restores fast positioning profile");return 0;
  }
  if(mode==29){
-  assert(PRINTER_CANVAS_STEP_US==53U&&PRINTER_CANVAS_COLUMN_US==435U);
+  assert(PRINTER_CANVAS_STEP_HALF_US==145U&&PRINTER_CANVAS_COLUMN_US==435U);
   assert(PL_START_PERIOD_US==400U&&PL_RAMP_STEPS==64U&&PRINTER_CANVAS_RAMP_STEPS==64U);
-  assert(PRINTER_CANVAS_STEP_HIGH_US==27U&&PRINTER_CANVAS_STEP_US-PRINTER_CANVAS_STEP_HIGH_US==26U);
-  /* Whole-microsecond column rounding stays within0.1% of the old pitch. */
-  int32_t pitch_error=(int32_t)(PRINTER_CANVAS_COLUMN_US*120U)-(int32_t)(PRINTER_CANVAS_STEP_US*985U);
-  assert(pitch_error>-(int32_t)PRINTER_CANVAS_STEP_US&&pitch_error<(int32_t)PRINTER_CANVAS_STEP_US);
+  assert(PRINTER_CANVAS_STEP_HIGH_US==27U&&PRINTER_CANVAS_STEP_HALF_US*6U==2U*PRINTER_CANVAS_COLUMN_US);
   assert(PRINTER_CANVAS_COLUMN_US==PL_NORMAL_FAST_PERIOD_US);
   assert(PRINTER_SERVICE_SPAN_STEPS==10473U);
   assert(PRINTER_MAINTENANCE_SPAN_STEPS==11221U);

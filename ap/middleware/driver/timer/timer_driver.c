@@ -405,13 +405,19 @@ bk_err_t bk_timer_start_us(timer_id_t timer_id,uint32_t time_us,timer_isr_t call
 }
 bk_err_t bk_timer_set_period_us(timer_id_t timer_id,uint32_t time_us)
 {
+    if(time_us>1000000U)return BK_FAIL;
+    return bk_timer_set_period_half_us(timer_id,time_us*2U);
+}
+bk_err_t bk_timer_set_period_half_us(timer_id_t timer_id,uint32_t half_us)
+{
     TIMER_RETURN_ON_NOT_INIT();
     TIMER_RETURN_ON_INVALID_ID(timer_id);
 #if CONFIG_TIMER_SUPPORT_ID_BITS
     TIMER_RETURN_TIMER_ID_IS_ERR(timer_id);
 #endif
-    if(timer_id==TIMER_ID0 || time_us<50U || time_us>1000000U)return BK_FAIL;
-    uint32_t end=timer_hal_cal_end_count(timer_id,time_us,1,TIMER_UNIT_US);
+    if(timer_id==TIMER_ID0 || half_us<100U || half_us>2000000U)return BK_FAIL;
+    uint32_t end=timer_hal_cal_end_count(timer_id,half_us,2,TIMER_UNIT_US);
+    if((half_us&1U) && end!=13U*half_us)return BK_FAIL;
     if(timer_hal_get_count(&s_timer.hal,timer_id)+260U>=end)return BK_FAIL;
     timer_ll_set_end_count(s_timer.hal.hw,timer_id,end);
     return BK_OK;

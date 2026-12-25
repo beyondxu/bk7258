@@ -351,7 +351,7 @@ static void printer_run_mapping_audit(const uint8_t *bin, uint32_t length)
 extern bool printer_link_is_ready(void);
 static int printer_execute_cyan_line(const uint8_t *columns);
 #if PRINTER_FULL_PAGE
-static int dry17_run(void);
+static int printer_run_full_page(const uint8_t *bin, uint32_t length);
 #endif
 /* One explicitly selected APP strip; no page feed, no trajectory extension. */
 static int printer_run_bounded_line(const uint8_t *bin, uint32_t length)
@@ -468,7 +468,7 @@ static void printer_worker_thread(void *arg) {
 #if PRINTER_MAINTENANCE
         if(s_maintenance_request){
             uint8_t mode=s_maintenance_request-1U;
-            int maintenance_result=-7; /* no service jobs during dry test */
+            int maintenance_result=printer_run_maintenance(mode);
             s_maintenance_request=0U;
             printer_protocol_maintenance_complete(mode,maintenance_result);
             continue;
@@ -486,7 +486,7 @@ static void printer_worker_thread(void *arg) {
 #if PRINTER_FULL_PAGE
         uint32_t length = s_buffer_len;
         uint32_t crc = printer_crc32(s_print_buffer, length);
-        int result = length && printer_protocol_job_buffer_valid(length, crc) ? dry17_run() : -11;
+        int result = printer_protocol_job_buffer_valid(length, crc) ? printer_run_full_page(s_print_buffer, length) : -11;
         hw_printer_clear_buffer();
         printer_protocol_page_complete(length, crc, result);
         continue;
@@ -969,7 +969,6 @@ stop:
 #include "printer_prespray_job.h"
 #endif
 #include "printer_page_job.h"
-#include "printer_dry17.h"
 #if PRINTER_MAINTENANCE
 #include "printer_maintenance_job.h"
 #endif
@@ -982,7 +981,8 @@ int printer_run_boot_carriage_prepare(void) {
     if (attempted || !printer_link_is_ready()) return -7;
     attempted=true;
 #if PRINTER_PRESPRAY
-    return dry17_reference();
+    /* Pad seek and final cap return supply the boot reference round trip. */
+    return printer_run_prespray("BOOT",1U,false);
 #else
     os_printf("[BOOT_CARRIAGE_BEGIN] round_trips=1 head_OFF feed=0 counted_LEFT_origin_required\r\n");
     os_printf("[TRAVEL_PLAN] boot_seek=%u boot_return=%u prep_seek=%u prep_return=%u print=%u final_return=%u print_endpoint_inset_each=%u\r\n",PRINTER_OC3_BOOT_SEARCH_STEPS,PRINTER_OC3_BOOT_RETURN_STEPS,PRINTER_OC3_PREP_SEARCH_STEPS,PRINTER_OC3_PREP_RETURN_STEPS,PRINTER_SERVICE_SPAN_STEPS,PRINTER_OC3_FINAL_RETURN_STEPS,PRINTER_MAINTENANCE_EXTRA_STEPS);

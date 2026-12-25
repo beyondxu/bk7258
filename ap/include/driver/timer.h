@@ -80,6 +80,8 @@ bk_err_t bk_timer_driver_deinit(void);
  * already owned channel and rejects a period shorter than its current count. */
 bk_err_t bk_timer_start_us(timer_id_t timer_id,uint32_t time_us,timer_isr_t callback);
 bk_err_t bk_timer_set_period_us(timer_id_t timer_id,uint32_t time_us);
+/* Period in 0.5 us units for XTAL-driven scans. */
+bk_err_t bk_timer_set_period_half_us(timer_id_t timer_id,uint32_t half_us);
 bk_err_t bk_timer_start(timer_id_t timer_id, uint32_t time_ms, timer_isr_t callback);
 
 /**
