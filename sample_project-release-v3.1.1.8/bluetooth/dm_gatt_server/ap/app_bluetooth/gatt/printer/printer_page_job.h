@@ -1,3 +1,4 @@
+#include "printer_v21.h"
 #ifndef PRINTER_PRESPRAY
 #define PRINTER_PRESPRAY 0
 #endif
@@ -178,9 +179,8 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     os_printf("[PAGE_SIZE] canvas_width_um=%lu canvas_height_um=%lu APP_white_margins_preserved measured_calibration_required\r\n",
               (unsigned long)(((uint64_t)page.width*cfg.x_pitch_centi_um+50U)/100U),
               (unsigned long)(((uint64_t)page.height*PRINTER_PAGE_Y_PITCH+50U)/100U));
-    os_printf("[PAGE_DOTS] source_CMY=%lu,%lu,%lu resized_CMY=%lu,%lu,%lu\r\n",
-              (unsigned long)page.source_dots[0], (unsigned long)page.source_dots[1], (unsigned long)page.source_dots[2],
-              (unsigned long)page.output_dots[0], (unsigned long)page.output_dots[1], (unsigned long)page.output_dots[2]);
+    if(bands!=42 || page.width!=1119 || page.height!=992 || PRINTER_PAGE_BAND_ROWS!=24){result=-4;goto done;}
+    os_printf("[V21_CHECK] APP_trigger_only CMY200 scans=1,12 seam_bars=23..42 step_us=120 column_us=720\r\n");
 #if PRINTER_APP_YELLOW_ONLY
 #if PRINTER_YELLOW_S1_REMAP
     os_printf("[APP_YELLOW_PLAN] source_Y=%lu resized_Y=%lu D_mask=30 S1_rows_remapped S3_original no_extra_fires\r\n",
@@ -212,25 +212,7 @@ static int printer_run_full_page(const uint8_t *bin, uint32_t length) {
     for (uint32_t strip = 0; strip < bands; ++strip) {
         if (PRINTER_PAGE_ONLY_SWATH >= 0 && strip != (uint32_t)PRINTER_PAGE_ONLY_SWATH) continue;
         uint32_t dots[3];
-#if PRINTER_PAGE_INTERLACE
-        result = printer_page_render_interlaced_band(&page, strip * PRINTER_PAGE_BAND_ROWS,
-                     PRINTER_PAGE_BAND_ROWS,
-#if PRINTER_PAGE_BIDIRECTIONAL
-                     !scan_direction,
-#else
-                     0U,
-#endif
-                     columns, PRINTER_PAGE_COLUMNS * 100U, scratch, page.width * 72U, dots, printer_map_yield_cpu);
-#else
-#if PRINTER_PAGE_BIDIRECTIONAL
-        if (!scan_direction)
-            result = printer_page_render_band_reverse(&page, strip * PRINTER_PAGE_BAND_ROWS, PRINTER_PAGE_BAND_ROWS, columns,
-                                    PRINTER_PAGE_COLUMNS * 100U, scratch, page.width * 72U, dots, printer_map_yield_cpu);
-        else
-#endif
-        result = printer_page_render_band(&page, strip * PRINTER_PAGE_BAND_ROWS, PRINTER_PAGE_BAND_ROWS, columns, PRINTER_PAGE_COLUMNS * 100U,
-                                    scratch, page.width * 72U, dots, printer_map_yield_cpu);
-#endif
+        result=v21_band(strip,!scan_direction,columns,dots);
         if (result) goto done;
 #if PRINTER_APP_YELLOW_ONLY
         for (uint32_t i = 0; i < PRINTER_PAGE_COLUMNS * 100U; ++i) columns[i] &= 0x30U;
